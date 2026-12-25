@@ -66,7 +66,7 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
     responseTypes: ['code'],
     scopes: ['openid', 'profile', 'email', 'offline_access'],
     claims: {
-      openid: ['sub'],
+      openid: ['sub', 'auth_time', 'sid', 'amr', 'acr'],
       profile: ['name', 'picture', 'updated_at'],
       email: ['email', 'email_verified'],
     },
@@ -77,6 +77,7 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
     rotateRefreshToken: true,
     issueRefreshToken: (_ctx, client, code) =>
       client.grantTypeAllowed('refresh_token') && code.scopes.has('offline_access'),
+    expiresWithSession: (_ctx, source) => !source.scopes.has('offline_access'),
     ttl: {
       AccessToken: input.env.oidcAccessTokenTtlSec,
       AuthorizationCode: 60,
@@ -89,7 +90,10 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
     features: {
       devInteractions: { enabled: false },
       userinfo: { enabled: false },
-      revocation: { enabled: true },
+      revocation: {
+        enabled: true,
+        allowedPolicy: (_ctx, client, token) => token.clientId === client.clientId,
+      },
       rpInitiatedLogout: { enabled: true },
       introspection: { enabled: false },
       registration: { enabled: false },
@@ -148,14 +152,28 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
     },
     extraTokenClaims: (_ctx, token) => {
       const session = _ctx.oidc.session;
-      const sid = session?.uid;
+      const sid =
+        token.kind === 'AccessToken'
+          ? (token.sid ?? token.sessionUid ?? session?.uid)
+          : session?.uid;
       const amr = session?.amr ?? ['pwd'];
+      const acr =
+        session?.acr ?? (amr.includes('otp') ? 'urn:authbase:loa:2' : 'urn:authbase:loa:1');
+      const nbf = Math.floor(Date.now() / 1000);
+      if (token.kind === 'AccessToken') {
+        return {
+          ...(sid !== undefined ? { sid } : {}),
+          amr,
+          nbf,
+        };
+      }
       return {
         ...(sid !== undefined ? { sid } : {}),
         amr,
-        nbf: token.iat,
+        acr,
       };
     },
+    conformIdTokenClaims: false,
     renderError: (ctx, out) => {
       const error = typeof out.error === 'string' ? out.error : 'server_error';
       ctx.status = 303;
@@ -182,6 +200,14 @@ export function bindClientSecretComparer(
       presented: actual,
       pepper: input.pepper,
     });
+  };
+}
+
+export function bindClientIncludeSid(provider: {
+  Client: { prototype: { includeSid: () => boolean } };
+}): void {
+  provider.Client.prototype.includeSid = function includeSid(): boolean {
+    return true;
   };
 }
 

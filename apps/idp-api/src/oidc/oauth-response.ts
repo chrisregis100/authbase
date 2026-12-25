@@ -14,6 +14,7 @@ interface ResponseSnapshot {
 
 export interface HeldServerResponse {
   readonly finished: Promise<void>;
+  peek(): { readonly statusCode: number; readonly body: string };
   flush(): Promise<void>;
   release(): void;
 }
@@ -106,6 +107,16 @@ export function holdServerResponse(outgoing: ServerResponse): HeldServerResponse
 
   return {
     finished,
+    peek() {
+      const statusFromHead =
+        writeHeadArgs !== undefined && typeof writeHeadArgs[0] === 'number'
+          ? writeHeadArgs[0]
+          : outgoing.statusCode;
+      return {
+        statusCode: statusFromHead,
+        body: Buffer.concat(chunks).toString('utf8'),
+      };
+    },
     release() {
       restore();
       chunks.length = 0;
@@ -139,6 +150,9 @@ export function applyOauthSecurityHeaders(
   outgoing.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
   if (outgoing.getHeader('Cache-Control') === undefined) {
     outgoing.setHeader('Cache-Control', 'no-store');
+  }
+  if (outgoing.getHeader('Pragma') === undefined) {
+    outgoing.setHeader('Pragma', 'no-cache');
   }
   if (input.isProduction && input.requestProto === 'https') {
     outgoing.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');

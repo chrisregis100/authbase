@@ -5,6 +5,7 @@ import type { Logger } from 'pino';
 
 import type { IdpEnv } from '../config/env.js';
 import {
+  bindClientIncludeSid,
   bindClientSecretComparer,
   bindSessionSid,
   buildProviderConfiguration,
@@ -58,6 +59,7 @@ export async function getProviderRuntime(input: {
     db: input.db,
     pepper: input.env.clientSecretPepper,
   });
+  bindClientIncludeSid(provider);
   bindSessionSid(provider);
 
   const runtime = { provider, keys };

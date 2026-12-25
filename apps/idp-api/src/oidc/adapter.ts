@@ -9,12 +9,17 @@ import {
   users,
   type Database,
 } from '@authbase/db';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Adapter, AdapterPayload } from 'oidc-provider';
 
 import { loadSessionByToken } from '../services/session.js';
 import { accountGrantIndexKey } from './existing-grant.js';
+import {
+  isGrantRevoked,
+  readGrantRevokeReason,
+  rememberConsumedCodeGrant,
+} from './grant-revoke.js';
 
 const HASHED_MODELS = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken', 'Session']);
 const GRANTABLE_MODELS = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken']);
@@ -38,6 +43,16 @@ export class OidcAdapter implements Adapter {
     if (this.#name === 'Client') {
       return;
     }
+    if (this.#name === 'Grant' && (await isGrantRevoked(this.#deps.redis, id))) {
+      return;
+    }
+    if (
+      typeof payload.grantId === 'string' &&
+      GRANTABLE_MODELS.has(this.#name) &&
+      (await isGrantRevoked(this.#deps.redis, payload.grantId))
+    ) {
+      return;
+    }
     const storageId = this.#storageId(id);
     const stored = stripSecrets(payload);
     const ttl = expiresIn !== undefined && expiresIn > 0 ? expiresIn : undefined;
@@ -55,6 +70,9 @@ export class OidcAdapter implements Adapter {
     }
     if (this.#name === 'AuthorizationCode') {
       await this.#mirrorAuthorizationCode(id, payload, false);
+      if (typeof payload.grantId === 'string' && payload.grantId.length > 0) {
+        await rememberConsumedCodeGrant(this.#deps.redis, hashOpaqueToken(id), payload.grantId);
+      }
     }
     if (this.#name === 'RefreshToken') {
       await this.#mirrorRefreshToken(id, payload);
@@ -71,6 +89,9 @@ export class OidcAdapter implements Adapter {
     }
     if (this.#name === 'Session') {
       return this.#findSession(id);
+    }
+    if (this.#name === 'Grant' && (await isGrantRevoked(this.#deps.redis, id))) {
+      return undefined;
     }
     return this.#restoreJti(await this.#readPayload(this.#storageId(id), id), id);
   }
@@ -123,12 +144,28 @@ export class OidcAdapter implements Adapter {
     if (this.#name === 'AuthorizationCode') {
       await this.#deps.db
         .update(authorizationCodes)
-        .set({ consumedAt: new Date() })
+        .set({
+          consumedAt: new Date(),
+          ...(typeof payload.grantId === 'string' && payload.grantId.length > 0
+            ? { grantId: payload.grantId }
+            : {}),
+        })
         .where(
           and(
             eq(authorizationCodes.codeHash, hashOpaqueToken(id)),
             isNull(authorizationCodes.consumedAt),
           ),
+        );
+      if (typeof payload.grantId === 'string' && payload.grantId.length > 0) {
+        await rememberConsumedCodeGrant(this.#deps.redis, hashOpaqueToken(id), payload.grantId);
+      }
+    }
+    if (this.#name === 'RefreshToken') {
+      await this.#deps.db
+        .update(refreshTokens)
+        .set({ rotatedAt: new Date() })
+        .where(
+          and(eq(refreshTokens.tokenHash, hashOpaqueToken(id)), isNull(refreshTokens.rotatedAt)),
         );
     }
   }
@@ -157,9 +194,10 @@ export class OidcAdapter implements Adapter {
     await this.#deps.redis.del(this.#grantKey(grantId));
     const familyId = await this.#familyIdForGrant(grantId, false);
     if (familyId !== undefined) {
+      const reason = (await readGrantRevokeReason(this.#deps.redis, grantId)) ?? 'client_revoked';
       await this.#deps.db
         .update(refreshTokens)
-        .set({ revokedAt: new Date(), revokedReason: 'client_revoked' })
+        .set({ revokedAt: new Date(), revokedReason: reason })
         .where(and(eq(refreshTokens.familyId, familyId), isNull(refreshTokens.revokedAt)));
     }
   }
@@ -256,6 +294,7 @@ export class OidcAdapter implements Adapter {
       response_types: ['code'],
       scope: row.allowedScopes.join(' '),
       token_endpoint_auth_method: row.clientType === 'public' ? 'none' : 'client_secret_basic',
+      require_auth_time: true,
     };
     if (row.clientSecretHash !== null) {
       payload.client_secret = row.clientSecretHash;
@@ -378,8 +417,15 @@ export class OidcAdapter implements Adapter {
         state: null,
         expiresAt,
         consumedAt: consumed ? new Date() : null,
+        grantId: typeof payload.grantId === 'string' ? payload.grantId : null,
       })
       .onConflictDoNothing();
+    if (typeof payload.grantId === 'string' && payload.grantId.length > 0) {
+      await this.#deps.db
+        .update(authorizationCodes)
+        .set({ grantId: payload.grantId })
+        .where(eq(authorizationCodes.codeHash, hashOpaqueToken(code)));
+    }
   }
 
   async #mirrorRefreshToken(token: string, payload: AdapterPayload): Promise<void> {
@@ -401,12 +447,14 @@ export class OidcAdapter implements Adapter {
     }
     const sessionId = await this.#sessionIdFromUid(payload.sessionUid);
     const expiresAt = new Date((payload.exp ?? Math.floor(Date.now() / 1000) + 1_209_600) * 1000);
+    const parent = await this.#latestRotatedParent(familyId);
     await this.#deps.db
       .insert(refreshTokens)
       .values({
         id: newId(),
         tokenHash: hashOpaqueToken(token),
         familyId,
+        parentTokenId: parent?.id ?? null,
         clientId: client.id,
         userId: payload.accountId,
         sessionId: sessionId ?? null,
@@ -436,6 +484,16 @@ export class OidcAdapter implements Adapter {
     if (current === grantId) {
       await this.#deps.redis.del(key);
     }
+  }
+
+  async #latestRotatedParent(familyId: string): Promise<{ id: string } | undefined> {
+    const rows = await this.#deps.db
+      .select({ id: refreshTokens.id })
+      .from(refreshTokens)
+      .where(and(eq(refreshTokens.familyId, familyId), isNotNull(refreshTokens.rotatedAt)))
+      .orderBy(desc(refreshTokens.rotatedAt))
+      .limit(1);
+    return rows[0];
   }
 
   async #mirrorGrant(payload: AdapterPayload): Promise<void> {
