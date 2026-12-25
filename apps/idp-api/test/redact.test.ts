@@ -13,6 +13,8 @@ const SECRETS = {
   refresh_token: 'refresh-token-value',
   authorization: 'Bearer leaked-token',
   cookie: '__Host-authbase_sid=raw-cookie',
+  csrfToken: 'csrf-token-value',
+  sessionId: 'session-id-value',
   smtpPass: 'smtp-password',
   privateKey: 'private-key-material',
 };
@@ -33,6 +35,8 @@ describe('SEC-14 log redaction', () => {
           refresh_token: SECRETS.refresh_token,
           smtpPass: SECRETS.smtpPass,
           privateKey: SECRETS.privateKey,
+          csrfToken: SECRETS.csrfToken,
+          sessionId: SECRETS.sessionId,
         },
         req: {
           headers: {

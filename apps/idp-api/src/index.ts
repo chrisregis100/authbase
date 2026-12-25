@@ -7,9 +7,11 @@ import { createApp } from './app.js';
 import { exitOnInvalidEnv, loadEnv } from './config/env.js';
 import { createLogger } from './logging/logger.js';
 import { createRedis } from './redis.js';
+import { warnUnknownPasswordHashCosts } from './services/auth.js';
+import { prepareAuthRuntime } from './services/password-suite.js';
 import { registerShutdownSignals, shutdownGracefully } from './shutdown.js';
 
-function main(): void {
+async function main(): Promise<void> {
   let env;
   try {
     env = loadEnv();
@@ -29,7 +31,16 @@ function main(): void {
       logger.error({ err: error }, 'redis connection failed');
     },
   });
-  const app = createApp({ env, logger, database, redis });
+  const authRuntime = await prepareAuthRuntime({
+    memoryCostKiB: env.argon2MemoryCostKib,
+    otherMemoryCostsKiB: env.argon2OtherMemoryCostsKib,
+  });
+  try {
+    await warnUnknownPasswordHashCosts(database.db, authRuntime, logger);
+  } catch (error) {
+    logger.error({ err: error }, 'unable to count stored password hash costs');
+  }
+  const app = createApp({ env, logger, database, redis, authRuntime });
 
   const server = serve(
     {
@@ -61,5 +72,5 @@ function isDirectRun(): boolean {
 }
 
 if (isDirectRun()) {
-  main();
+  void main();
 }
