@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildProviderConfiguration } from '../src/oidc/configuration.js';
 import type { LoadedSigningKey } from '../src/oidc/jwks.js';
+import { createLogger } from '../src/logging/logger.js';
 import { loadTestEnv } from './helpers.js';
 
 describe('OIDC signing keystore', () => {
@@ -20,6 +21,7 @@ describe('OIDC signing keystore', () => {
       db: {} as never,
       redis: {} as never,
       keys,
+      logger: createLogger({ level: 'error' }),
     });
     const jwks = configuration.jwks?.keys ?? [];
     expect(jwks).toHaveLength(1);

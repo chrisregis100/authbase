@@ -3,6 +3,7 @@ import { users, type Database } from '@authbase/db';
 import { eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { errors, type Configuration } from 'oidc-provider';
+import type { Logger } from 'pino';
 import type { IdpEnv } from '../config/env.js';
 import { compareStoredClientSecret, createOidcAdapterFactory } from './adapter.js';
 import { oidcCookieNames } from './cookies.js';
@@ -15,6 +16,7 @@ export interface ConfigurationInput {
   readonly db: Database;
   readonly redis: Redis;
   readonly keys: readonly LoadedSigningKey[];
+  readonly logger: Logger;
 }
 
 export function buildProviderConfiguration(input: ConfigurationInput): Configuration {
@@ -123,7 +125,12 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
       },
     },
     loadExistingGrant: (ctx) =>
-      loadAuthbaseExistingGrant(ctx, { db: input.db, redis: input.redis, env: input.env }),
+      loadAuthbaseExistingGrant(ctx, {
+        db: input.db,
+        redis: input.redis,
+        env: input.env,
+        logger: input.logger,
+      }),
     findAccount: async (_ctx, sub) => {
       const rows = await input.db.select().from(users).where(eq(users.id, sub)).limit(1);
       const user = rows[0];

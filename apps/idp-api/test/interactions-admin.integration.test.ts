@@ -29,6 +29,7 @@ const infraAvailable = await probeAuthInfra();
 const REDIRECT_URI = 'http://localhost:3001/api/auth/callback';
 const CLIENT_ID = 'demo-app-1';
 const FIRST_PARTY_CLIENT_ID = 'first-party-app';
+const FIRST_PARTY_CONSENT_CLIENT_ID = 'first-party-consent-app';
 const CLIENT_SECRET_FIXTURE = 'oidc-test-client-secret-value-01';
 
 describe.skipIf(!infraAvailable)('OIDC interactions and admin APIs', () => {
@@ -268,6 +269,112 @@ describe.skipIf(!infraAvailable)('OIDC interactions and admin APIs', () => {
       cookie: cookies,
     });
     expect(forced.location).toMatch(/\/consent\?interaction=/);
+  });
+
+  it('persists implicit first-party consent on the first visit with an existing IdP session', async () => {
+    const user = await seedUser(harness, { email: 'silent-sso@example.com', verified: true });
+    const started = await startAuthorize(origin);
+    let cookies = cookieHeaderFrom(started.cookies);
+    const csrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(csrf.response, cookies);
+    const login = await postJson(
+      origin,
+      `/api/v1/interactions/${started.uid}/login`,
+      { token: csrf.token, cookie: cookies },
+      { email: user.email, password: TEST_PASSWORD },
+    );
+    expect(login.status).toBe(200);
+    cookies = cookieHeader(login, cookies);
+    const afterLogin = await resumeAuthorize(origin, started.uid, cookies);
+    expect(afterLogin.headers.get('location') ?? '').toMatch(/\/consent\?interaction=/);
+    cookies = cookieHeader(afterLogin, cookies);
+    const consentUid = new URL(afterLogin.headers.get('location') ?? '', origin).searchParams.get(
+      'interaction',
+    );
+    const consentCsrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(consentCsrf.response, cookies);
+    const consent = await postJson(
+      origin,
+      `/api/v1/interactions/${consentUid ?? ''}/consent`,
+      { token: consentCsrf.token, cookie: cookies },
+      { approvedScopes: ['openid', 'profile'] },
+    );
+    expect(consent.status).toBe(200);
+    cookies = cookieHeader(consent, cookies);
+    const thirdPartyGrant = await resumeAuthorize(origin, consentUid ?? '', cookies);
+    expect(
+      new URL(thirdPartyGrant.headers.get('location') ?? '').searchParams.get('code'),
+    ).toBeTruthy();
+    cookies = cookieHeader(thirdPartyGrant, cookies);
+
+    const silent = await startAuthorize(origin, {
+      clientId: FIRST_PARTY_CLIENT_ID,
+      cookie: cookies,
+    });
+    expect(silent.location).toContain(REDIRECT_URI);
+    expect(silent.location).not.toMatch(/\/(login|consent)\?interaction=/);
+    expect(new URL(silent.location).searchParams.get('code')).toBeTruthy();
+    cookies = cookieHeaderFrom(silent.cookies, cookies);
+
+    const stored = await harness.database.pool.query<{
+      client_id: string;
+      scopes: string[];
+      revoked_at: Date | null;
+    }>(
+      `SELECT oauth_clients.client_id, consents.scopes, consents.revoked_at
+       FROM consents
+       INNER JOIN oauth_clients ON oauth_clients.id = consents.client_id
+       WHERE consents.user_id = $1 AND oauth_clients.client_id = $2`,
+      [user.id, FIRST_PARTY_CLIENT_ID],
+    );
+    expect(stored.rows[0]?.scopes).toEqual(expect.arrayContaining(['openid', 'profile']));
+    expect(stored.rows[0]?.revoked_at).toBeNull();
+    const implicit = await harness.database.pool.query<{ implicit: boolean }>(
+      `SELECT (metadata->>'implicit')::boolean AS implicit
+       FROM audit_logs
+       WHERE event_type = 'consent.granted'
+         AND actor_user_id = $1
+         AND client_id = $2`,
+      [user.id, FIRST_PARTY_CLIENT_ID],
+    );
+    expect(implicit.rows.some((row) => row.implicit)).toBe(true);
+
+    const none = await startAuthorize(origin, {
+      clientId: FIRST_PARTY_CLIENT_ID,
+      prompt: 'none',
+      cookie: cookies,
+    });
+    expect(none.location).toContain(REDIRECT_URI);
+    expect(new URL(none.location).searchParams.get('code')).toBeTruthy();
+  });
+
+  it('still prompts third-party consent and first-party prompt=consent or requireConsent', async () => {
+    const user = await seedUser(harness, { email: 'consent-gates@example.com', verified: true });
+    const session = await loginPortal(origin, user.email);
+
+    const thirdParty = await startAuthorize(origin, { cookie: session.cookie });
+    expect(thirdParty.location).toMatch(/\/consent\?interaction=/);
+
+    const forced = await startAuthorize(origin, {
+      clientId: FIRST_PARTY_CLIENT_ID,
+      prompt: 'consent',
+      cookie: session.cookie,
+    });
+    expect(forced.location).toMatch(/\/consent\?interaction=/);
+    const forcedConsent = await harness.database.pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n
+       FROM consents
+       INNER JOIN oauth_clients ON oauth_clients.id = consents.client_id
+       WHERE consents.user_id = $1 AND oauth_clients.client_id = $2`,
+      [user.id, FIRST_PARTY_CLIENT_ID],
+    );
+    expect(forcedConsent.rows[0]?.n).toBe('0');
+
+    const required = await startAuthorize(origin, {
+      clientId: FIRST_PARTY_CONSENT_CLIENT_ID,
+      cookie: session.cookie,
+    });
+    expect(required.location).toMatch(/\/consent\?interaction=/);
   });
 
   it('does not restore a revoked first-party consent on the next authorize', async () => {
@@ -756,6 +863,24 @@ async function seedOidcFixtures(harness: AuthHarness): Promise<void> {
     grantTypes: ['authorization_code', 'refresh_token'],
     requirePkce: true,
     requireConsent: false,
+    status: 'active',
+  });
+  await harness.database.db.insert(oauthClients).values({
+    id: newId(),
+    clientId: FIRST_PARTY_CONSENT_CLIENT_ID,
+    clientSecretHash: hashClientSecret(
+      CLIENT_SECRET_FIXTURE,
+      Uint8Array.from(Buffer.from(TEST_PEPPER, 'hex')),
+    ),
+    name: 'First Party Consent App',
+    clientType: 'confidential',
+    isFirstParty: true,
+    redirectUris: [REDIRECT_URI],
+    postLogoutRedirectUris: ['http://localhost:3001'],
+    allowedScopes: ['openid', 'profile', 'email', 'offline_access'],
+    grantTypes: ['authorization_code', 'refresh_token'],
+    requirePkce: true,
+    requireConsent: true,
     status: 'active',
   });
 }
