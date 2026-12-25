@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createSecretKey, randomBytes } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
+import { isKeyObject } from 'node:util/types';
 
 import { decodeBase64Url } from './encoding.js';
 import { CryptoError } from './errors.js';
@@ -21,7 +22,11 @@ export interface MasterKeyringInput {
   readonly keys: ReadonlyMap<number, Uint8Array>;
 }
 
-/** Master keys held as `KeyObject`s, which do not print their material when logged. */
+/**
+ * Master keys held as `KeyObject`s, which do not print their material when logged. Built by
+ * `createMasterKeyring`, which checks the keys; `encryptAtRest` and `decryptAtRest` refuse a
+ * keyring holding anything else than 32-byte secret keys.
+ */
 export interface MasterKeyring {
   readonly activeVersion: number;
   readonly keys: ReadonlyMap<number, KeyObject>;
@@ -61,18 +66,39 @@ export function createMasterKeyring(input: MasterKeyringInput): MasterKeyring {
   return { activeVersion: input.activeVersion, keys };
 }
 
+/**
+ * Reads a master key of a keyring, or `undefined` when it has none for `version`. Only
+ * `createMasterKeyring` checks master keys, and nothing at run time makes a keyring come from it:
+ * Node.js would take a 32-character string found in a hand-built keyring as the AES key.
+ */
+function readMasterKey(keyring: MasterKeyring, version: number): KeyObject | undefined {
+  const key: unknown = keyring.keys.get(version);
+  if (key === undefined) {
+    return undefined;
+  }
+  if (!isKeyVersion(version) || !isKeyObject(key) || key.symmetricKeySize !== KEY_LENGTH_BYTES) {
+    throw new CryptoError(
+      'INVALID_ARGUMENT',
+      'Master keyring must be built with createMasterKeyring',
+    );
+  }
+  return key;
+}
+
+// `typeof`: anything but a string would be coerced, `{}` to "[object Object]" and `['a']` to a
+// zero byte, so that the AADs of different records would be the same.
 function encodeAad(aad: string): Buffer {
-  if (aad.length === 0) {
-    throw new CryptoError('INVALID_ARGUMENT', 'AAD must not be empty');
+  if (typeof aad !== 'string' || aad.length === 0) {
+    throw new CryptoError('INVALID_ARGUMENT', 'AAD must be a non-empty string');
   }
   return Buffer.from(aad, 'utf8');
 }
 
 function contextAad(prefix: string, identifier: string): string {
-  if (identifier.length === 0) {
+  if (typeof identifier !== 'string' || identifier.length === 0) {
     throw new CryptoError(
       'INVALID_ARGUMENT',
-      `The identifier of a ${prefix} AAD must not be empty`,
+      `The identifier of a ${prefix} AAD must be a non-empty string`,
     );
   }
   return `${prefix}:${identifier}`;
@@ -104,7 +130,7 @@ export function encryptAtRest(
   }
   const additionalData = encodeAad(aad);
   const keyVersion = keyring.activeVersion;
-  const key = keyring.keys.get(keyVersion);
+  const key = readMasterKey(keyring, keyVersion);
   if (key === undefined) {
     throw new CryptoError('UNKNOWN_KEY_VERSION', 'No master key for the active key version');
   }
@@ -158,7 +184,7 @@ function parseEnvelope(envelope: string): ParsedEnvelope {
 export function decryptAtRest(envelope: string, aad: string, keyring: MasterKeyring): Buffer {
   const additionalData = encodeAad(aad);
   const { keyVersion, iv, authTag, ciphertext } = parseEnvelope(envelope);
-  const key = keyring.keys.get(keyVersion);
+  const key = readMasterKey(keyring, keyVersion);
   if (key === undefined) {
     throw new CryptoError(
       'UNKNOWN_KEY_VERSION',

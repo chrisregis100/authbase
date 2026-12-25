@@ -1,4 +1,4 @@
-import { randomBytes, webcrypto } from 'node:crypto';
+import { createSecretKey, generateKeyPairSync, randomBytes, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
 
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ import {
 } from '../src/index.js';
 import type { MasterKeyring } from '../src/index.js';
 
-import { flipBit, thrownBy } from './helpers.js';
+import { flipBit, thrownBy, untyped } from './helpers.js';
 
 const ENVELOPE_PATTERN = /^v1:[A-Za-z0-9_-]{16}:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]+$/;
 const AAD = signingKeyAad('ab_k_20261225_testKid0001');
@@ -43,6 +43,20 @@ describe('createMasterKeyring', () => {
   it.each([0, 16, 31, 33, 64])('rejects a master key of %d bytes', (length) => {
     const error = thrownBy(() =>
       createMasterKeyring({ activeVersion: 1, keys: new Map([[1, randomBytes(length)]]) }),
+    );
+
+    expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
+  });
+
+  it.each([
+    ['an empty string', ''],
+    ['a string of 32 characters', 'k'.repeat(32)],
+    ['a string of 64 hexadecimal characters', 'ab'.repeat(32)],
+    ['an array of 32 numbers', Array.from({ length: 32 }, () => 7)],
+    ['a KeyObject', createSecretKey(randomBytes(32))],
+  ])('rejects a master key that is %s', (_label, value) => {
+    const error = thrownBy(() =>
+      createMasterKeyring({ activeVersion: 1, keys: new Map([[1, untyped(value)]]) }),
     );
 
     expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
@@ -338,6 +352,55 @@ describe('master key rotation', () => {
   });
 });
 
+describe('a keyring that createMasterKeyring did not build', () => {
+  const { envelope } = encryptAtRest(PLAINTEXT, AAD, keyring);
+
+  function handBuilt(activeVersion: unknown, key: unknown): MasterKeyring {
+    return untyped({ activeVersion, keys: new Map([[activeVersion, key]]) });
+  }
+
+  it.each([
+    ['a string of 32 characters', 'k'.repeat(32)],
+    ['a raw 32-byte buffer', keyV1],
+    ['a 16-byte secret KeyObject', createSecretKey(randomBytes(16))],
+    ['a private KeyObject', generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey],
+    ['an object that looks like a 32-byte KeyObject', { type: 'secret', symmetricKeySize: 32 }],
+  ])('is refused when its key is %s', (_label, key) => {
+    const ring = handBuilt(1, key);
+
+    for (const error of [
+      thrownBy(() => encryptAtRest(PLAINTEXT, AAD, ring)),
+      thrownBy(() => decryptAtRest(envelope, AAD, ring)),
+    ]) {
+      expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
+      expect((error as Error).message).toBe(
+        'Master keyring must be built with createMasterKeyring',
+      );
+    }
+  });
+
+  it.each([0, 1.5, '1', 2_147_483_648])(
+    'is refused when its active version is %j, which is not a key version',
+    (activeVersion) => {
+      const ring = handBuilt(activeVersion, createSecretKey(keyV1));
+
+      expect(thrownBy(() => encryptAtRest(PLAINTEXT, AAD, ring))).toMatchObject({
+        name: 'CryptoError',
+        code: 'INVALID_ARGUMENT',
+      });
+    },
+  );
+
+  it('is accepted when it holds what createMasterKeyring would have stored', () => {
+    const ring = handBuilt(1, createSecretKey(keyV1));
+
+    expect(decryptAtRest(envelope, AAD, ring).toString('utf8')).toBe(PLAINTEXT);
+    expect(
+      decryptAtRest(encryptAtRest(PLAINTEXT, AAD, ring).envelope, AAD, keyring).toString('utf8'),
+    ).toBe(PLAINTEXT);
+  });
+});
+
 describe('AAD builders', () => {
   it('build the context strings of SEC-04', () => {
     expect(signingKeyAad('ab_k_20261225_AAAAAAAAAAAA')).toBe(
@@ -351,5 +414,43 @@ describe('AAD builders', () => {
   it('reject an empty identifier', () => {
     expect(thrownBy(() => signingKeyAad(''))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(thrownBy(() => mfaTotpAad(''))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it.each([
+    ['an object', { id: '0193fe4c-7b1a-7c3e-9d2f-5a6b7c8d9e0f' }],
+    ['a number', 42],
+    ['an array', ['0193fe4c-7b1a-7c3e-9d2f-5a6b7c8d9e0f']],
+    ['undefined', undefined],
+    ['null', null],
+  ])('reject an identifier that is %s instead of coercing it', (_label, value) => {
+    const identifier: string = untyped(value);
+
+    expect(thrownBy(() => signingKeyAad(identifier))).toMatchObject({
+      name: 'CryptoError',
+      code: 'INVALID_ARGUMENT',
+    });
+    expect(thrownBy(() => mfaTotpAad(identifier))).toMatchObject({
+      name: 'CryptoError',
+      code: 'INVALID_ARGUMENT',
+    });
+  });
+});
+
+describe('an AAD that is not a string', () => {
+  it.each([
+    ['an array of one string', [AAD]],
+    ['the bytes of the string', Buffer.from(AAD, 'utf8')],
+    ['an object', { aad: AAD }],
+    ['undefined', undefined],
+  ])('is refused when it is %s', (_label, value) => {
+    const aad: string = untyped(value);
+    const { envelope } = encryptAtRest(PLAINTEXT, AAD, keyring);
+
+    for (const error of [
+      thrownBy(() => encryptAtRest(PLAINTEXT, aad, keyring)),
+      thrownBy(() => decryptAtRest(envelope, aad, keyring)),
+    ]) {
+      expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
+    }
   });
 });
