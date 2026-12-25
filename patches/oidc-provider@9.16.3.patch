@@ -1,0 +1,87 @@
+diff --git a/lib/actions/authorization/scopes.js b/lib/actions/authorization/scopes.js
+index 0cb973a62da1701ec23acbaf853d84682a371dd9..cacc5a75e47bcd7320a7344ca7fad3c46af0e09a 100644
+--- a/lib/actions/authorization/scopes.js
++++ b/lib/actions/authorization/scopes.js
+@@ -31,9 +31,11 @@ export async function checkScope(ctx, next) {
+ 
+ 
+   if (scopes.includes('offline_access')) {
++    // AuthBase keeps offline_access without requiring prompt=consent.
++    // Consent / first-party grant is the OIDC §11 "other condition";
++    // stripping the scope here would hide it from the consent interaction.
+     if (
+       (PARAM_LIST.has('response_type') && !responseType.includes('code'))
+-      || (PARAM_LIST.has('prompt') && !prompts.has('consent'))
+       || !client.grantTypeAllowed('refresh_token')
+     ) {
+       scopes.splice(scopes.indexOf('offline_access'), 1);
+diff --git a/lib/models/access_token.js b/lib/models/access_token.js
+index b4ff020be3dcf6db7ec9930a102b661849d08a89..a9d335654476b05a6c369dca9666ef0f3d174046 100644
+--- a/lib/models/access_token.js
++++ b/lib/models/access_token.js
+@@ -23,7 +23,9 @@ export default (provider) => class AccessToken extends provider.BaseToken {
+   }
+ 
+   static async find(...args) {
+-    return checkSessionBinding(provider, await super.find(...args), args[1]);
++    const [value, options] = args;
++    const storageId = jwtStorageId(value);
++    return checkSessionBinding(provider, await super.find(storageId, options), options);
+   }
+ 
+   static async revokeByGrantId(grantId) {
+@@ -54,3 +56,15 @@ export default (provider) => class AccessToken extends provider.BaseToken {
+     return getValueAndPayload(provider, this);
+   }
+ };
++
++function jwtStorageId(value) {
++  if (typeof value !== 'string' || value.split('.').length !== 3) {
++    return value;
++  }
++  try {
++    const payload = JSON.parse(Buffer.from(value.split('.')[1], 'base64url').toString('utf8'));
++    return typeof payload?.jti === 'string' && payload.jti.length > 0 ? payload.jti : value;
++  } catch {
++    return value;
++  }
++}
+diff --git a/lib/models/formats/jwt.js b/lib/models/formats/jwt.js
+index 2228c3ddfc2b354bcefe85aca252e129ce67c6ec..ccd4f405aae11043241a97d64e1c409a3f2ac4a9 100644
+--- a/lib/models/formats/jwt.js
++++ b/lib/models/formats/jwt.js
+@@ -169,11 +169,11 @@ export async function getValueAndPayload(provider, token) {
+       alg: config.encrypt.alg,
+     });
+ 
+-    return { value: encrypted };
++    return { value: encrypted, payload };
+   }
+ 
+   if (config.sign) {
+-    return { value: signed };
++    return { value: signed, payload };
+   }
+ 
+   if (config.encrypt) {
+@@ -190,7 +190,7 @@ export async function getValueAndPayload(provider, token) {
+       alg: config.encrypt.alg,
+     });
+ 
+-    return { value: encrypted };
++    return { value: encrypted, payload };
+   }
+ 
+   throw new Error('invalid Resource Server jwt configuration');
+diff --git a/lib/models/id_token.js b/lib/models/id_token.js
+index e0e27b70c25ae0f7dad1c60530c4dad7ba76d505..b515793cfaa83351dafe592470a7a98645db76be 100644
+--- a/lib/models/id_token.js
++++ b/lib/models/id_token.js
+@@ -104,6 +104,7 @@ export default function getIdToken(provider) {
+             expiresIn: (expiresIn || this.constructor.expiresIn(this.ctx, this, client)),
+             issuer: provider.issuer,
+             subject: payload.sub,
++            typ: 'JWT',
+           };
+           encryption = {
+             alg: client.idTokenEncryptedResponseAlg,

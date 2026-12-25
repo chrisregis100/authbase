@@ -25,6 +25,11 @@ catalogs:
       specifier: ^5.1.2
       version: 5.1.2
 
+patchedDependencies:
+  oidc-provider@9.16.3:
+    hash: 57ef2a5db73fa45da8cdee97ce57b91251019dc9196aa1940bb30814a1b214f8
+    path: patches/oidc-provider@9.16.3.patch
+
 importers:
 
   .:
@@ -67,7 +72,7 @@ importers:
         version: 6.2.0
       oidc-provider:
         specifier: 9.16.3
-        version: 9.16.3
+        version: 9.16.3(patch_hash=57ef2a5db73fa45da8cdee97ce57b91251019dc9196aa1940bb30814a1b214f8)
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -5930,7 +5935,7 @@ snapshots:
 
   obug@3.0.0: {}
 
-  oidc-provider@9.16.3:
+  oidc-provider@9.16.3(patch_hash=57ef2a5db73fa45da8cdee97ce57b91251019dc9196aa1940bb30814a1b214f8):
     dependencies:
       debug: 4.4.3
       jose: 6.3.1

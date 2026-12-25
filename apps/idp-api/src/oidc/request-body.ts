@@ -13,6 +13,7 @@ export interface ProviderRequestRewrite {
   readonly method: string;
   readonly url: string;
   readonly body: string;
+  readonly authorization?: string;
 }
 
 /**
@@ -46,6 +47,9 @@ export function rewriteProviderRequest(
     delete wrapped.headers['transfer-encoding'];
   } else {
     wrapped.headers['content-length'] = String(Buffer.byteLength(rewrite.body));
+  }
+  if (rewrite.authorization !== undefined) {
+    wrapped.headers.authorization = rewrite.authorization;
   }
   Object.defineProperty(wrapped, 'connection', {
     configurable: true,

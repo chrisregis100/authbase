@@ -28,6 +28,15 @@ import {
   type ProviderRequestRewrite,
 } from './request-body.js';
 import { stripUnknownSessionCookies } from './session-cookie.js';
+import { handleLogout, handleLogoutConfirmGet, handleLogoutConfirmPost } from './logout.js';
+import {
+  auditRevokeOutcome,
+  prepareRevokeRequest,
+  revokeJwtAccessTokenIfPresented,
+} from './revoke-route.js';
+import { auditTokenOutcome, noteCodeReuseIfNeeded, prepareTokenRequest } from './token-route.js';
+import { applyRefreshReuse, detectRefreshReuse } from './token-security.js';
+import { handleUserInfo } from './userinfo.js';
 
 const AUTHORIZE_LIMIT = { limit: 120, windowMs: 60_000 };
 
@@ -50,9 +59,12 @@ export function registerOidcRoutes(app: Hono<AppEnv>): void {
 
   app.on(['GET', 'POST'], '/oauth/authorize', (c) => handleAuthorize(c));
   app.on(['GET', 'POST'], '/oauth/authorize/:uid', (c) => handleAuthorize(c));
-  app.on(['GET', 'POST'], '/oauth/token', (c) => delegateToProvider(c));
-  app.on(['GET', 'POST'], '/oauth/revoke', (c) => delegateToProvider(c));
-  app.on(['GET', 'POST'], '/oauth/logout', (c) => delegateToProvider(c));
+  app.post('/oauth/token', (c) => handleToken(c));
+  app.post('/oauth/revoke', (c) => handleRevoke(c));
+  app.on(['GET', 'POST'], '/oauth/userinfo', (c) => handleUserInfo(c));
+  app.on(['GET', 'POST'], '/oauth/logout', (c) => handleLogout(c));
+  app.get('/logout/confirm', (c) => handleLogoutConfirmGet(c));
+  app.post('/logout/confirm', (c) => handleLogoutConfirmPost(c));
 }
 
 async function handleAuthorize(c: Context<AppEnv>): Promise<Response> {
@@ -114,9 +126,89 @@ async function handleAuthorize(c: Context<AppEnv>): Promise<Response> {
   return delegateToProvider(c);
 }
 
+async function handleToken(c: Context<AppEnv>): Promise<Response> {
+  const bindings = nodeBindings(c);
+  if (bindings === undefined) {
+    throw new ApiRequestError('INTERNAL_ERROR');
+  }
+  const rawBody = await readIncomingBody(bindings.incoming);
+  const snapshot = await prepareTokenRequest(c, rawBody);
+  await noteCodeReuseIfNeeded(c, snapshot);
+  return delegateToProvider(
+    c,
+    {
+      method: 'POST',
+      url: '/oauth/token',
+      body: snapshot.body,
+      ...(snapshot.authorization === undefined ? {} : { authorization: snapshot.authorization }),
+    },
+    async (held) => {
+      const peeked = held.peek();
+      if (
+        snapshot.grantType === 'refresh_token' &&
+        snapshot.refreshToken !== undefined &&
+        peeked.statusCode === 400
+      ) {
+        const reused = await detectRefreshReuse({
+          db: c.get('db'),
+          token: snapshot.refreshToken,
+        });
+        if (reused !== undefined) {
+          await applyRefreshReuse({
+            db: c.get('db'),
+            redis: c.get('redis'),
+            logger: c.get('logger'),
+            audit: {
+              ipAddress: c.get('clientIp'),
+              userAgent: c.req.header('user-agent'),
+              requestId: c.get('requestId'),
+            },
+            row: reused,
+            clientPublicId: snapshot.clientId,
+          });
+        }
+      }
+      await auditTokenOutcome(c, snapshot, peeked);
+    },
+  );
+}
+
+async function handleRevoke(c: Context<AppEnv>): Promise<Response> {
+  const bindings = nodeBindings(c);
+  if (bindings === undefined) {
+    throw new ApiRequestError('INTERNAL_ERROR');
+  }
+  const rawBody = await readIncomingBody(bindings.incoming);
+  const prepared = prepareRevokeRequest({
+    body: rawBody,
+    authorization: c.req.header('authorization'),
+  });
+  const jwtRevocation = await revokeJwtAccessTokenIfPresented(c, prepared);
+  if (jwtRevocation !== undefined) {
+    return jwtRevocation;
+  }
+  return delegateToProvider(
+    c,
+    {
+      method: 'POST',
+      url: '/oauth/revoke',
+      body: prepared.body,
+      ...(prepared.authorization === undefined ? {} : { authorization: prepared.authorization }),
+    },
+    async (held) => {
+      await auditRevokeOutcome(c, {
+        statusCode: held.peek().statusCode,
+        tokenTypeHint: prepared.tokenTypeHint,
+        clientId: prepared.clientId,
+      });
+    },
+  );
+}
+
 async function delegateToProvider(
   c: Context<AppEnv>,
   rewrite?: ProviderRequestRewrite,
+  afterProvider?: (held: { peek(): { statusCode: number; body: string } }) => Promise<void>,
 ): Promise<Response> {
   const bindings = nodeBindings(c);
   if (bindings === undefined) {
@@ -160,6 +252,9 @@ async function delegateToProvider(
     });
     if (c.req.path.startsWith('/oauth/authorize')) {
       await auditAuthorizeOutcome(c, bindings.outgoing);
+    }
+    if (afterProvider !== undefined) {
+      await afterProvider(held);
     }
     await held.flush();
     return RESPONSE_ALREADY_SENT;
