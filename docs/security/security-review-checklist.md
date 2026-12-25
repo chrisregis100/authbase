@@ -31,17 +31,17 @@ validation ; tout ajout ou montée de version d'une dépendance d'exécution de 
 
 ## Toujours
 
-| #   | Point de contrôle                                                                                                                                                                     | Menaces          |
-| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------- |
-| A1  | Aucun mot de passe, jeton, code, secret ou cookie en clair en base, dans Redis, dans les journaux, dans `audit_logs.metadata` ni dans une réponse.                                    | I-03 à I-06      |
-| A2  | Toute entrée (corps, requête, paramètres, en-têtes utilisés) est validée par un schéma de `@authbase/contracts` ; aucun schéma local ne le remplace.                                  | T-03, T-11       |
-| A3  | PKCE `S256`, `state`, `nonce` et comparaison exacte de `redirect_uri` sont préservés ; aucun chemin ne les rend facultatifs.                                                          | S-04, T-04, E-02 |
-| A4  | Cookies `__Host-` (`__Secure-` pour le seul cookie de reprise), `HttpOnly`, `Secure`, `SameSite=Lax`, sans `Domain`, et protection CSRF vérifiés sur toute route ajoutée ou modifiée. | S-02, T-01, T-12 |
-| A5  | Un événement du catalogue est émis pour chaque action sensible, par `parseAuditMetadata`, dans la même transaction que la mutation.                                                   | R-01, R-02       |
-| A6  | Au moins un test négatif (attaque ou échec) couvre le changement, et il échoue si l'on retire la protection.                                                                          | —                |
-| A7  | Le changement ne s'écarte pas de la spécification ; sinon un ADR existe et la PR le cite.                                                                                             | —                |
-| A8  | `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `gitleaks` et `pnpm audit` sont verts ; aucun test n'est désactivé ni assoupli.                                             | I-12, E-10       |
-| A9  | Aucune donnée de test ayant la forme d'un secret réel n'est commitée ; les valeurs d'exemple sont calculées ou manifestement factices.                                                | I-12             |
+| #   | Point de contrôle                                                                                                                                                                                        | Menaces          |
+| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------- |
+| A1  | Aucun mot de passe, jeton, code, secret ou cookie en clair en base, dans Redis, dans les journaux, dans `audit_logs.metadata` ni dans une réponse.                                                       | I-03 à I-06      |
+| A2  | Toute entrée (corps, requête, paramètres, en-têtes utilisés) est validée par un schéma de `@authbase/contracts` ; aucun schéma local ne le remplace.                                                     | T-03, T-11       |
+| A3  | PKCE `S256`, `state`, `nonce` et comparaison exacte de `redirect_uri` sont préservés ; aucun chemin ne les rend facultatifs.                                                                             | S-04, T-04, E-02 |
+| A4  | Cookies `__Host-` (`__Secure-` pour le seul cookie de reprise), `HttpOnly`, `Secure`, `SameSite=Lax`, sans `Domain`, et protection CSRF vérifiés sur toute route ajoutée ou modifiée.                    | S-02, T-01, T-12 |
+| A5  | Un événement du catalogue est émis pour chaque action sensible, dans la même transaction que la mutation ; l'objet écrit est celui que renvoie `parseAuditMetadata`, et son erreur n'est jamais ignorée. | R-01, R-02, R-05 |
+| A6  | Au moins un test négatif (attaque ou échec) couvre le changement, et il échoue si l'on retire la protection.                                                                                             | —                |
+| A7  | Le changement ne s'écarte pas de la spécification ; sinon un ADR existe et la PR le cite.                                                                                                                | —                |
+| A8  | `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `gitleaks` et `pnpm audit` sont verts ; aucun test n'est désactivé ni assoupli.                                                                | I-12, E-10       |
+| A9  | Aucune donnée de test ayant la forme d'un secret réel n'est commitée ; les valeurs d'exemple sont calculées ou manifestement factices.                                                                   | I-12             |
 
 ## Cryptographie — `packages/crypto/**`
 
@@ -139,14 +139,14 @@ validation ; tout ajout ou montée de version d'une dépendance d'exécution de 
 
 ## Contrats — `packages/contracts/**`
 
-| #   | Point de contrôle                                                                                                           | Menaces    |
-| :-- | :-------------------------------------------------------------------------------------------------------------------------- | :--------- |
-| N1  | Tout objet d'entrée est `z.strictObject` ; le test de rigueur à toute profondeur passe sans exception ajoutée.              | T-03       |
-| N2  | Un schéma de métadonnées d'audit n'ajoute ni texte libre ni propriété au nom de secret.                                     | I-04       |
-| N3  | Aucun schéma de réponse n'expose un digest, une clé privée ou un secret en dehors des deux réponses à affichage unique.     | I-06       |
-| N4  | Codes d'erreur, statuts et noms d'événements identiques à la spécification ; tout ajout passe par une révision de celle-ci. | —          |
-| N5  | `openapi.json` régénéré sans avertissement ; l'entrée racine n'importe que `zod`.                                           | —          |
-| N6  | Les règles de mot de passe et d'URI ne sont pas assouplies ; les cas de rejet des tests sont conservés.                     | T-05, S-01 |
+| #   | Point de contrôle                                                                                                                                                                                             | Menaces    |
+| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------- |
+| N1  | Tout objet d'entrée est `z.strictObject` ; le test de rigueur à toute profondeur passe sans exception ajoutée.                                                                                                | T-03       |
+| N2  | Un schéma de métadonnées d'audit n'ajoute aucune propriété au nom de secret ; une propriété alimentée hors d'AuthBase accepte toute chaîne, la caviarde et la borne, sans jamais la refuser pour son contenu. | I-04, R-05 |
+| N3  | Aucun schéma de réponse n'expose un digest, une clé privée ou un secret en dehors des deux réponses à affichage unique.                                                                                       | I-06       |
+| N4  | Codes d'erreur, statuts et noms d'événements identiques à la spécification ; tout ajout passe par une révision de celle-ci.                                                                                   | —          |
+| N5  | `openapi.json` régénéré sans avertissement ; l'entrée racine n'importe que `zod`.                                                                                                                             | —          |
+| N6  | Les règles de mot de passe et d'URI ne sont pas assouplies ; les cas de rejet des tests sont conservés.                                                                                                       | T-05, S-01 |
 
 ## Verdict
 

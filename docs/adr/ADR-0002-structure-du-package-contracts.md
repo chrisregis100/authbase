@@ -63,9 +63,11 @@ L'option C est possible parce que Zod 4 porte nativement les métadonnées (`.me
    `http://localhost` et `http://127.0.0.1`, et le serveur de production rappelle
    `findRedirectUriViolation`, dont le comportement par défaut les refuse.
 6. **Métadonnées d'audit.** Un schéma strict par événement, construit par une fabrique qui lève une
-   erreur au chargement si une propriété porte le nom d'un secret, et qui refuse toute valeur ayant
-   la forme d'un secret. L'interdiction de la section 4.4 ne dépend pas de la vigilance de
-   l'appelant.
+   erreur au chargement si une propriété porte le nom d'un secret, et qui caviarde toute valeur
+   ayant la forme d'un secret : `parseAuditMetadata` renvoie l'objet à écrire, où elle est remplacée
+   par `[REDACTED]`. Une valeur n'est jamais refusée pour son contenu, sans quoi celui qui la
+   choisit (scope demandé, chemin d'une requête refusée) pourrait empêcher l'écriture de
+   l'événement. L'interdiction de la section 4.4 ne dépend pas de la vigilance de l'appelant.
 7. **Réponses non strictes.** Seules les entrées sont `.strict()` : un serveur peut ajouter une
    propriété de réponse sans casser un client déjà déployé.
 
@@ -90,7 +92,12 @@ L'option C est possible parce que Zod 4 porte nativement les métadonnées (`.me
   passer `http://localhost` en production : le point figure dans la
   [checklist de revue](../security/security-review-checklist.md).
 - La détection par forme des secrets dans l'audit est une heuristique ; la barrière structurelle
-  est la liste fermée de propriétés.
+  est la liste fermée de propriétés. Elle ne distingue pas une empreinte de clé d'un jeton opaque de
+  256 bits : citée dans le motif d'une révocation, une empreinte est enregistrée `[REDACTED]`, à
+  côté du `kid` du même événement.
+- Le serveur doit écrire l'objet renvoyé par `parseAuditMetadata`, jamais celui qu'il lui a passé.
+  Oublié, ce point annulerait le caviardage : il figure dans la
+  [checklist de revue](../security/security-review-checklist.md).
 
 ### Sécurité et migration
 
