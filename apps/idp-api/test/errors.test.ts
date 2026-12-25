@@ -12,6 +12,7 @@ describe('error envelope', () => {
     const body: unknown = await response.json();
     const parsed = ApiErrorSchema.parse(body);
     expect(parsed.requestId.length).toBeGreaterThan(0);
+    expect(parsed.message).toBe('Ressource introuvable.');
     expect(JSON.stringify(body)).not.toContain('stack');
   });
 

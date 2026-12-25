@@ -24,7 +24,11 @@ function main(): void {
       logger.error({ err: error }, 'idle database connection failed');
     },
   });
-  const redis = createRedis(env.redisUrl, env.redisKeyPrefix);
+  const redis = createRedis(env.redisUrl, env.redisKeyPrefix, {
+    onError: (error) => {
+      logger.error({ err: error }, 'redis connection failed');
+    },
+  });
   const app = createApp({ env, logger, database, redis });
 
   const server = serve(

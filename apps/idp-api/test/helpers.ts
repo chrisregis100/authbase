@@ -1,13 +1,13 @@
 import { createDatabase } from '@authbase/db';
-import { Redis } from 'ioredis';
-import { Writable } from 'node:stream';
-
 import type { DatabaseConnection } from '@authbase/db';
+import type { Redis } from 'ioredis';
+import { Writable } from 'node:stream';
 
 import { createApp } from '../src/app.js';
 import { loadEnv } from '../src/config/env.js';
 import type { IdpEnv } from '../src/config/env.js';
 import { createLogger } from '../src/logging/logger.js';
+import { createRedis } from '../src/redis.js';
 import type { ReadinessResult } from '../src/services/readiness.js';
 
 export const TEST_MASTER_KEY = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -78,7 +78,7 @@ export function createTestApp(options: {
     destination: sink.stream,
   });
   const database = createDatabase(env.databaseUrl, { applicationName: 'idp-api-test' });
-  const redis = new Redis(env.redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
+  const redis = createRedis(env.redisUrl, env.redisKeyPrefix);
   tracked.push({ database, redis });
   return createApp({
     env,
