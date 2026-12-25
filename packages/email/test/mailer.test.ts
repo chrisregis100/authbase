@@ -130,6 +130,27 @@ describe('mailer', () => {
     expect(mailer.provider).toBe('console');
   });
 
+  it('rejects a recipient list so token emails cannot fan out', async () => {
+    const transport = createMemoryTransport();
+    const mailer = createMailer({
+      from: 'AuthBase <no-reply@authbase.local>',
+      nodeEnv: 'test',
+      transport,
+    });
+
+    await expect(
+      mailer.sendPasswordReset({
+        to: 'victim@example.com,attacker@example.com',
+        resetUrl: RESET_URL,
+      }),
+    ).rejects.toMatchObject({
+      name: 'EmailError',
+      code: 'INVALID_ARGUMENT',
+      message: 'Recipient email is invalid',
+    });
+    expect(transport.sent).toHaveLength(0);
+  });
+
   it('sends confirmation, password-changed and existing-account notices', async () => {
     const transport = createMemoryTransport();
     const mailer = createMailer({

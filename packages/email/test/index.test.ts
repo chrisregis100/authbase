@@ -31,6 +31,7 @@ describe('public API', () => {
         'renderPasswordResetConfirmation',
         'sanitizeDisplayName',
         'sendOutOfBand',
+        'smtpConnectionOptions',
       ].sort(),
     );
   });

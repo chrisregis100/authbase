@@ -6,6 +6,7 @@ import {
   createResendTransport,
   createSmtpTransport,
   loadEmailConfig,
+  smtpConnectionOptions,
 } from '../src/index.js';
 
 const message = {
@@ -54,6 +55,42 @@ describe('console transport', () => {
 });
 
 describe('smtp transport', () => {
+  it('requires STARTTLS when authenticating to a remote host', () => {
+    expect(
+      smtpConnectionOptions({
+        host: 'smtp.example.test',
+        port: 587,
+        user: 'mailer',
+        pass: 'smtp-secret-password',
+      }),
+    ).toEqual({
+      host: 'smtp.example.test',
+      port: 587,
+      secure: false,
+      requireTLS: true,
+      auth: { user: 'mailer', pass: 'smtp-secret-password' },
+    });
+  });
+
+  it('uses implicit TLS on port 465 and skips STARTTLS for local Mailpit', () => {
+    expect(smtpConnectionOptions({ host: 'smtp.example.test', port: 465 })).toEqual({
+      host: 'smtp.example.test',
+      port: 465,
+      secure: true,
+    });
+    expect(smtpConnectionOptions({ host: 'localhost', port: 1025 })).toEqual({
+      host: 'localhost',
+      port: 1025,
+      secure: false,
+    });
+  });
+
+  it('rejects a partial SMTP credential pair', () => {
+    expect(() =>
+      smtpConnectionOptions({ host: 'smtp.example.test', port: 587, user: 'mailer' }),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
+  });
+
   it('forwards html and text to the transporter', async () => {
     const sendMail = vi.fn().mockResolvedValue({ messageId: '<smtp-1@mailpit>' });
     const transport = createSmtpTransport({
@@ -70,7 +107,12 @@ describe('smtp transport', () => {
       .fn()
       .mockRejectedValue(new Error('connect ECONNREFUSED smtp-secret-password'));
     const transport = createSmtpTransport({
-      smtp: { host: 'localhost', port: 1025, pass: 'smtp-secret-password' },
+      smtp: {
+        host: 'localhost',
+        port: 1025,
+        user: 'mailer',
+        pass: 'smtp-secret-password',
+      },
       transporter: { sendMail } as never,
     });
     await expect(transport.send(message)).rejects.toMatchObject({

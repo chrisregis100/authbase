@@ -77,15 +77,18 @@ export function loadEmailConfig(env: NodeJS.ProcessEnv = process.env): EmailConf
   }
 
   if (data.EMAIL_PROVIDER === 'smtp') {
+    const user = data.SMTP_USER;
+    const pass = data.SMTP_PASS;
+    if ((user === undefined) !== (pass === undefined)) {
+      throw new EmailError(
+        'INVALID_CONFIG',
+        'SMTP_USER and SMTP_PASS must both be set or both be omitted',
+      );
+    }
     const smtp: SmtpConfig = {
       host: data.SMTP_HOST,
       port: data.SMTP_PORT,
-      ...(data.SMTP_USER !== undefined && data.SMTP_USER.length > 0
-        ? { user: data.SMTP_USER }
-        : {}),
-      ...(data.SMTP_PASS !== undefined && data.SMTP_PASS.length > 0
-        ? { pass: data.SMTP_PASS }
-        : {}),
+      ...(user !== undefined && pass !== undefined ? { user, pass } : {}),
     };
     return {
       provider: 'smtp',

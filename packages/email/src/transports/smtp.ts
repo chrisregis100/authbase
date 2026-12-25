@@ -11,17 +11,43 @@ export interface SmtpTransportOptions {
   readonly transporter?: Transporter;
 }
 
+const LOCAL_SMTP_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
+export interface SmtpConnectionOptions {
+  readonly host: string;
+  readonly port: number;
+  readonly secure: boolean;
+  readonly requireTLS?: boolean;
+  readonly auth?: { readonly user: string; readonly pass: string };
+}
+
+export function smtpConnectionOptions(smtp: SmtpConfig): SmtpConnectionOptions {
+  const hasUser = smtp.user !== undefined;
+  const hasPass = smtp.pass !== undefined;
+  if (hasUser !== hasPass) {
+    throw new EmailError(
+      'INVALID_CONFIG',
+      'SMTP_USER and SMTP_PASS must both be set or both be omitted',
+    );
+  }
+
+  const secure = smtp.port === 465;
+  const requireTls = hasUser && !secure && !LOCAL_SMTP_HOSTS.has(smtp.host);
+
+  return {
+    host: smtp.host,
+    port: smtp.port,
+    secure,
+    ...(requireTls ? { requireTLS: true } : {}),
+    ...(smtp.user !== undefined && smtp.pass !== undefined
+      ? { auth: { user: smtp.user, pass: smtp.pass } }
+      : {}),
+  };
+}
+
 export function createSmtpTransport(options: SmtpTransportOptions): EmailTransport {
-  const transporter =
-    options.transporter ??
-    nodemailer.createTransport({
-      host: options.smtp.host,
-      port: options.smtp.port,
-      secure: options.smtp.port === 465,
-      ...(options.smtp.user !== undefined && options.smtp.pass !== undefined
-        ? { auth: { user: options.smtp.user, pass: options.smtp.pass } }
-        : {}),
-    });
+  const connection = smtpConnectionOptions(options.smtp);
+  const transporter = options.transporter ?? nodemailer.createTransport(connection);
 
   return {
     provider: 'smtp',

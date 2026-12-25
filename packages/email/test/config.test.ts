@@ -65,4 +65,30 @@ describe('loadEmailConfig', () => {
       pass: 'smtp-secret-password',
     });
   });
+
+  it('rejects a partial SMTP credential pair without echoing secrets', () => {
+    expect(() =>
+      loadEmailConfig({
+        EMAIL_PROVIDER: 'smtp',
+        SMTP_USER: 'mailer',
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        name: 'EmailError',
+        code: 'INVALID_CONFIG',
+        message: 'SMTP_USER and SMTP_PASS must both be set or both be omitted',
+      }),
+    );
+
+    try {
+      loadEmailConfig({
+        EMAIL_PROVIDER: 'smtp',
+        SMTP_PASS: 'smtp-secret-password',
+      });
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toMatchObject({ name: 'EmailError', code: 'INVALID_CONFIG' });
+      expect(String(error)).not.toContain('smtp-secret-password');
+    }
+  });
 });

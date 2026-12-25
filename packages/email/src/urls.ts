@@ -1,6 +1,15 @@
+import { z } from 'zod';
+
 import { EmailError } from './errors.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+const RECIPIENT_EMAIL_MAX_LENGTH = 254;
+const recipientEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(RECIPIENT_EMAIL_MAX_LENGTH)
+  .check(z.email());
 
 export function assertSafeActionUrl(url: string, nodeEnv: string): URL {
   let parsed: URL;
@@ -27,12 +36,12 @@ export function assertSafeActionUrl(url: string, nodeEnv: string): URL {
 }
 
 export function assertRecipientEmail(email: string): string {
-  const normalized = email.trim().toLowerCase();
-  if (normalized.length === 0 || normalized.length > 254 || !normalized.includes('@')) {
+  const parsed = recipientEmailSchema.safeParse(email);
+  if (!parsed.success) {
     throw new EmailError('INVALID_ARGUMENT', 'Recipient email is invalid');
   }
-  if (normalized.includes(' ') || normalized.includes('\n') || normalized.includes('\r')) {
+  if (/[,;<>\s]/.test(parsed.data)) {
     throw new EmailError('INVALID_ARGUMENT', 'Recipient email is invalid');
   }
-  return normalized;
+  return parsed.data;
 }
