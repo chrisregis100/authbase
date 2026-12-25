@@ -1,5 +1,6 @@
 import type { AuthBaseClient, CreateAuthorizationUrlOptions } from '../types.js';
 import { AuthBaseError } from '../errors.js';
+import { constantTimeEqual } from '../timing.js';
 import { isSafeReturnTo } from '../uri.js';
 import {
   assertSessionSecret,
@@ -95,6 +96,22 @@ function resolveReturnTo(request: Request, fallback: string): string {
   return isSafeReturnTo(candidate) ? candidate : fallback;
 }
 
+function isCrossSiteRequest(request: Request): boolean {
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite === 'cross-site' || fetchSite === 'same-site') {
+    return true;
+  }
+  const origin = request.headers.get('origin');
+  if (origin === null || origin === '') {
+    return false;
+  }
+  try {
+    return new URL(origin).origin !== new URL(request.url).origin;
+  } catch {
+    return true;
+  }
+}
+
 export function createAuthBaseNextHandlers(
   client: AuthBaseClient,
   options: AuthBaseNextHandlerOptions,
@@ -117,6 +134,9 @@ export function createAuthBaseNextHandlers(
       nonce: authorization.nonce,
       codeVerifier: authorization.codeVerifier,
       returnTo: resolveReturnTo(request, defaultReturnTo),
+      ...(options.authorizationParams?.maxAge === undefined
+        ? {}
+        : { maxAge: options.authorizationParams.maxAge }),
       exp: nowSec + TRANSACTION_TTL_SEC,
     });
     return redirect(
@@ -131,9 +151,8 @@ export function createAuthBaseNextHandlers(
     const txName = cookieBaseName(prefix, 'tx', secure);
     const sessionName = cookieBaseName(prefix, 'session', secure);
     const envelope = readChunkedCookie(cookies, txName);
-    const clearTx = clearNamedCookies(txName, cookies, secure);
     if (envelope === undefined) {
-      return json(400, { error: 'invalid_transaction' }, clearTx);
+      return json(400, { error: 'invalid_transaction' });
     }
 
     let transaction;
@@ -143,15 +162,26 @@ export function createAuthBaseNextHandlers(
         Math.floor(Date.now() / 1000),
       );
     } catch {
-      return json(400, { error: 'invalid_transaction' }, clearTx);
+      return json(400, { error: 'invalid_transaction' });
+    }
+    if (!isSafeReturnTo(transaction.returnTo)) {
+      return json(400, { error: 'invalid_transaction' });
     }
 
+    const callbackUrl = new URL(request.url);
+    const callbackState = callbackUrl.searchParams.get('state') ?? '';
+    if (callbackState === '' || !constantTimeEqual(callbackState, transaction.state)) {
+      return json(400, { error: 'callback_failed' });
+    }
+
+    const clearTx = clearNamedCookies(txName, cookies, secure);
     try {
       const result = await client.handleCallback({
         callbackUrl: request.url,
         expectedState: transaction.state,
         expectedNonce: transaction.nonce,
         codeVerifier: transaction.codeVerifier,
+        ...(transaction.maxAge === undefined ? {} : { maxAge: transaction.maxAge }),
       });
       const nowSec = Math.floor(Date.now() / 1000);
       const session: SessionPayload = {
@@ -163,6 +193,7 @@ export function createAuthBaseNextHandlers(
       };
       return redirect(transaction.returnTo, [
         ...clearTx,
+        ...clearNamedCookies(sessionName, cookies, secure),
         ...writeEncryptedCookie(
           sessionName,
           JSON.stringify(session),
@@ -177,6 +208,12 @@ export function createAuthBaseNextHandlers(
   }
 
   async function logout(request: Request): Promise<Response> {
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      return json(405, { error: 'method_not_allowed' });
+    }
+    if (isCrossSiteRequest(request)) {
+      return json(403, { error: 'cross_site_logout' });
+    }
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
     const sessionName = cookieBaseName(prefix, 'session', secure);
@@ -239,9 +276,12 @@ export function createAuthBaseNextHandlers(
     if (logoutToken === null || logoutToken === '') {
       return json(400, { error: 'invalid_request' });
     }
+    if (options.onBackchannelLogout === undefined) {
+      return json(501, { error: 'backchannel_logout_unconfigured' });
+    }
     try {
       const verified = await client.verifyLogoutToken(logoutToken);
-      await options.onBackchannelLogout?.({
+      await options.onBackchannelLogout({
         jti: verified.jti,
         ...(verified.sid === undefined ? {} : { sid: verified.sid }),
         ...(verified.sub === undefined ? {} : { sub: verified.sub }),

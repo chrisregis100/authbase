@@ -21,6 +21,7 @@ import type {
   AuthBaseConfig,
   AuthBaseTokens,
   AuthBaseUserClaims,
+  AuthBaseUserInfo,
   CreateAuthorizationUrlOptions,
   CreateLogoutUrlOptions,
   HandleCallbackParams,
@@ -81,6 +82,7 @@ class AuthBaseClientImpl implements AuthBaseClient {
       config: this.#config,
       expectedNonce: params.expectedNonce,
       accessToken: tokens.accessToken,
+      ...(params.maxAge === undefined ? {} : { maxAge: params.maxAge }),
     });
     return {
       tokens,
@@ -134,9 +136,10 @@ class AuthBaseClientImpl implements AuthBaseClient {
     return tokens;
   }
 
-  async fetchUserInfo(accessToken: string): Promise<AuthBaseUserClaims> {
+  async fetchUserInfo(accessToken: string): Promise<AuthBaseUserInfo> {
+    const verified = await this.verifyAccessToken(accessToken);
     const discovery = await this.discover();
-    return fetchUserInfo({ discovery, accessToken });
+    return fetchUserInfo({ discovery, accessToken, expectedSub: verified.sub });
   }
 
   async revokeToken(

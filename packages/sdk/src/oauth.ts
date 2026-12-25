@@ -11,7 +11,7 @@ import { generateNonce, generateState } from './random.js';
 import { constantTimeEqual } from './timing.js';
 import type {
   AuthBaseTokens,
-  AuthBaseUserClaims,
+  AuthBaseUserInfo,
   CreateAuthorizationUrlOptions,
   CreateLogoutUrlOptions,
   HandleCallbackParams,
@@ -233,7 +233,8 @@ export async function revokeToken(options: {
 export async function fetchUserInfo(options: {
   discovery: OidcDiscoveryDocument;
   accessToken: string;
-}): Promise<AuthBaseUserClaims> {
+  expectedSub: string;
+}): Promise<AuthBaseUserInfo> {
   if (options.accessToken === '') {
     throw new AuthBaseError('USERINFO_FAILED', 'access token is required');
   }
@@ -256,10 +257,13 @@ export async function fetchUserInfo(options: {
   if (!parsed.success) {
     throw new AuthBaseError('USERINFO_FAILED', 'Userinfo response is invalid');
   }
+  if (parsed.data.sub !== options.expectedSub) {
+    throw new AuthBaseError('USERINFO_FAILED', 'Userinfo subject does not match the access token');
+  }
   return {
     sub: parsed.data.sub,
-    sid: parsed.data.sid ?? '',
-    authTime: parsed.data.auth_time ?? 0,
+    ...(parsed.data.sid === undefined ? {} : { sid: parsed.data.sid }),
+    ...(parsed.data.auth_time === undefined ? {} : { authTime: parsed.data.auth_time }),
     ...(parsed.data.email === undefined ? {} : { email: parsed.data.email }),
     ...(parsed.data.email_verified === undefined
       ? {}
@@ -273,7 +277,7 @@ export async function fetchUserInfo(options: {
 export function parseCallbackUrl(params: HandleCallbackParams): {
   code: string;
   state: string;
-  iss?: string;
+  iss: string;
 } {
   let url: URL;
   try {
@@ -296,15 +300,14 @@ export function parseCallbackUrl(params: HandleCallbackParams): {
     throw new AuthBaseError('INVALID_STATE', 'callback state does not match');
   }
   const iss = url.searchParams.get('iss');
-  return {
-    code,
-    state,
-    ...(iss === null || iss === '' ? {} : { iss }),
-  };
+  if (iss === null || iss === '') {
+    throw new AuthBaseError('ISSUER_MISMATCH', 'callback is missing iss');
+  }
+  return { code, state, iss };
 }
 
-export function assertCallbackIssuer(iss: string | undefined, expectedIssuer: string): void {
-  if (iss !== undefined && iss !== expectedIssuer) {
+export function assertCallbackIssuer(iss: string, expectedIssuer: string): void {
+  if (iss !== expectedIssuer) {
     throw new AuthBaseError('ISSUER_MISMATCH', 'callback iss does not match the configured issuer');
   }
 }

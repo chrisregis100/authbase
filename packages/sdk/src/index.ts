@@ -21,6 +21,7 @@ export type {
   AuthBaseConfig,
   AuthBaseTokens,
   AuthBaseUserClaims,
+  AuthBaseUserInfo,
   AuthorizationRequest,
   CreateAuthorizationUrlOptions,
   CreateLogoutUrlOptions,

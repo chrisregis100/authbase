@@ -45,6 +45,18 @@ export interface AuthBaseUserClaims {
   authTime: number;
 }
 
+/** `/oauth/userinfo` claims. `sid` and `auth_time` are ID-token claims and may be absent. */
+export interface AuthBaseUserInfo {
+  sub: string;
+  sid?: string;
+  email?: string;
+  emailVerified?: boolean;
+  name?: string;
+  picture?: string;
+  amr?: string[];
+  authTime?: number;
+}
+
 export interface OidcDiscoveryDocument {
   issuer: string;
   authorization_endpoint: string;
@@ -92,6 +104,8 @@ export interface HandleCallbackParams {
   expectedState: string;
   expectedNonce: string;
   codeVerifier: string;
+  /** When set, ID token `auth_time` must be within this many seconds. */
+  maxAge?: number;
 }
 
 export interface HandleCallbackResult {
@@ -142,7 +156,7 @@ export interface AuthBaseClient {
     options?: VerifyAccessTokenOptions,
   ): Promise<VerifiedAccessToken>;
   refreshTokens(refreshToken: string): Promise<AuthBaseTokens>;
-  fetchUserInfo(accessToken: string): Promise<AuthBaseUserClaims>;
+  fetchUserInfo(accessToken: string): Promise<AuthBaseUserInfo>;
   revokeToken(token: string, tokenTypeHint?: 'access_token' | 'refresh_token'): Promise<void>;
   createLogoutUrl(options?: CreateLogoutUrlOptions): Promise<string>;
   /** Phase 2 — Back-Channel Logout 1.0. Implemented so the public contract is complete. */

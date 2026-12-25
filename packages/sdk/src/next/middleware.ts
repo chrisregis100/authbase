@@ -8,9 +8,13 @@ export interface AuthBaseMiddlewareOptions {
   protectedPaths?: string[];
 }
 
+function isAuthRoute(pathname: string, loginPath: string): boolean {
+  return pathname === loginPath || pathname.startsWith('/api/auth/') || pathname === '/api/auth';
+}
+
 function isProtectedPath(pathname: string, protectedPaths: readonly string[] | undefined): boolean {
   if (protectedPaths === undefined || protectedPaths.length === 0) {
-    return pathname !== '/';
+    return false;
   }
   return protectedPaths.some(
     (path) => pathname === path || pathname.startsWith(path.endsWith('/') ? path : `${path}/`),
@@ -26,7 +30,11 @@ export async function withAuthBaseMiddleware(
   options: AuthBaseMiddlewareOptions,
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (!isProtectedPath(url.pathname, options.protectedPaths)) {
+  const loginPath = options.loginPath ?? '/api/auth/login';
+  if (
+    isAuthRoute(url.pathname, loginPath) ||
+    !isProtectedPath(url.pathname, options.protectedPaths)
+  ) {
     return null;
   }
   const session = await readSessionFromCookies({
@@ -38,7 +46,6 @@ export async function withAuthBaseMiddleware(
   if (session !== null) {
     return null;
   }
-  const loginPath = options.loginPath ?? '/api/auth/login';
   const loginUrl = new URL(loginPath, url.origin);
   loginUrl.searchParams.set('returnTo', `${url.pathname}${url.search}`);
   return Response.redirect(loginUrl, 302);

@@ -112,7 +112,27 @@ export function assertIssuerEndpoint(
   throw new AuthBaseError('INVALID_DISCOVERY', `${label} must use https`);
 }
 
+// eslint-disable-next-line no-control-regex
+const UNSAFE_RETURN_TO = /[\s\u0000-\u001f\u007f\\]/;
+
 /** Relative in-app path only: starts with `/` and is not a protocol-relative URL. */
 export function isSafeReturnTo(value: string): boolean {
-  return value.startsWith('/') && !value.startsWith('//') && !value.includes('\\');
+  if (typeof value !== 'string' || value === '' || UNSAFE_RETURN_TO.test(value)) {
+    return false;
+  }
+  if (!value.startsWith('/') || value.startsWith('//')) {
+    return false;
+  }
+  try {
+    const decoded = decodeURIComponent(value);
+    if (
+      decoded !== value &&
+      (!decoded.startsWith('/') || decoded.startsWith('//') || UNSAFE_RETURN_TO.test(decoded))
+    ) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
 }

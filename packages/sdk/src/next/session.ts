@@ -30,15 +30,12 @@ async function readCookieMap(options: GetServerSessionOptions): Promise<Map<stri
     const store = await options.cookies;
     const cookies = new Map<string, string>();
     const prefix = options.cookiePrefix ?? DEFAULT_COOKIE_PREFIX;
-    const secure =
-      options.secureCookies ??
-      (options.request === undefined
-        ? process.env.NODE_ENV === 'production'
-        : shouldUseSecureCookies(options.request.url));
-    const sessionName = cookieBaseName(prefix, 'session', secure);
-    const names = [sessionName, `${sessionName}.n`];
-    for (let index = 0; index < 20; index += 1) {
-      names.push(`${sessionName}.${index}`);
+    const names: string[] = [];
+    for (const sessionName of sessionCookieCandidates(prefix, options)) {
+      names.push(sessionName, `${sessionName}.n`);
+      for (let index = 0; index < 20; index += 1) {
+        names.push(`${sessionName}.${index}`);
+      }
     }
     for (const name of names) {
       const entry = store.get(name);
@@ -63,22 +60,30 @@ export async function readSessionFromCookies(
   const key = assertSessionSecret(options.sessionSecret);
   const prefix = options.cookiePrefix ?? DEFAULT_COOKIE_PREFIX;
   const cookies = await readCookieMap(options);
-  const secure =
-    options.secureCookies ??
-    (options.request === undefined
-      ? process.env.NODE_ENV === 'production'
-      : shouldUseSecureCookies(options.request.url));
-  const sessionName = cookieBaseName(prefix, 'session', secure);
-  const envelope = readChunkedCookie(cookies, sessionName);
-  if (envelope === undefined) {
-    return null;
+  const candidateNames = sessionCookieCandidates(prefix, options);
+  for (const sessionName of candidateNames) {
+    const envelope = readChunkedCookie(cookies, sessionName);
+    if (envelope === undefined) {
+      continue;
+    }
+    try {
+      const plaintext = decryptCookieValue(envelope, key, sessionName);
+      return parseSessionPayload(plaintext, Math.floor(Date.now() / 1000));
+    } catch {
+      // Try the alternate cookie name before giving up.
+    }
   }
-  try {
-    const plaintext = decryptCookieValue(envelope, key, sessionName);
-    return parseSessionPayload(plaintext, Math.floor(Date.now() / 1000));
-  } catch {
-    return null;
+  return null;
+}
+
+function sessionCookieCandidates(prefix: string, options: GetServerSessionOptions): string[] {
+  if (options.secureCookies !== undefined) {
+    return [cookieBaseName(prefix, 'session', options.secureCookies)];
   }
+  if (options.request !== undefined) {
+    return [cookieBaseName(prefix, 'session', shouldUseSecureCookies(options.request.url))];
+  }
+  return [cookieBaseName(prefix, 'session', true), cookieBaseName(prefix, 'session', false)];
 }
 
 /**

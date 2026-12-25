@@ -165,14 +165,10 @@ export function readChunkedCookie(cookies: Map<string, string>, name: string): s
   return assembled;
 }
 
-export function clearCookieNames(name: string, cookies: Map<string, string>): string[] {
+export function clearCookieNames(name: string, _cookies?: Map<string, string>): string[] {
   const names = [name, `${name}.n`];
-  const countRaw = cookies.get(`${name}.n`);
-  const count = countRaw === undefined ? 0 : Number(countRaw);
-  if (Number.isInteger(count) && count > 0 && count <= 20) {
-    for (let index = 0; index < count; index += 1) {
-      names.push(`${name}.${index}`);
-    }
+  for (let index = 0; index < 20; index += 1) {
+    names.push(`${name}.${index}`);
   }
   return names;
 }

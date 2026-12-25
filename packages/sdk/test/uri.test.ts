@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createAuthBaseClient, findRedirectUriViolation } from '../src/index.js';
+import { isSafeReturnTo } from '../src/uri.js';
 
 describe('redirect URI rules (A29 / SEC-08)', () => {
   it('accepts https and loopback http when allowed', () => {
@@ -23,6 +24,13 @@ describe('redirect URI rules (A29 / SEC-08)', () => {
     expect(findRedirectUriViolation('https://*.example/callback')).toBe('wildcard');
     expect(findRedirectUriViolation('http://app.example/callback')).toBe('insecure_scheme');
     expect(findRedirectUriViolation('http://localhost:3001/callback')).toBe('insecure_scheme');
+  });
+
+  it('rejects return paths with control characters or protocol-relative forms', () => {
+    expect(isSafeReturnTo('/dashboard')).toBe(true);
+    expect(isSafeReturnTo('/%09/evil.example')).toBe(false);
+    expect(isSafeReturnTo('/\t/evil.example')).toBe(false);
+    expect(isSafeReturnTo('//evil.example')).toBe(false);
   });
 
   it('rejects a private-scheme redirectUri at client construction', () => {

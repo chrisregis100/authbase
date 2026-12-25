@@ -10,6 +10,7 @@ export const TransactionPayloadSchema = z.object({
   nonce: z.string().min(1),
   codeVerifier: z.string().min(1),
   returnTo: z.string().min(1),
+  maxAge: z.number().int().nonnegative().optional(),
   exp: z.number().int().positive(),
 });
 

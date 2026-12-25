@@ -97,7 +97,7 @@ describe('Next.js App Router helpers', () => {
 
     const logoutResponse = await handlers.logout(
       new Request('http://127.0.0.1:3001/api/auth/logout', {
-        headers: { cookie: sessionCookies },
+        headers: { cookie: sessionCookies, 'sec-fetch-site': 'same-origin' },
       }),
     );
     expect(logoutResponse.status).toBe(302);
@@ -124,5 +124,26 @@ describe('Next.js App Router helpers', () => {
       }),
     );
     expect(callbackResponse.status).toBe(400);
+    expect(callbackResponse.headers.getSetCookie().join('\n')).not.toContain('Max-Age=0');
+  });
+
+  it('does not treat auth routes as protected when protectedPaths is omitted', async () => {
+    const allowed = await withAuthBaseMiddleware(
+      new Request('http://127.0.0.1:3001/api/auth/login'),
+      { sessionSecret: SESSION_SECRET },
+    );
+    expect(allowed).toBeNull();
+  });
+
+  it('rejects a cross-site logout navigation', async () => {
+    op = await startMockOp();
+    const client = createAuthBaseClient(clientConfig(op));
+    const handlers = createAuthBaseNextHandlers(client, { sessionSecret: SESSION_SECRET });
+    const response = await handlers.logout(
+      new Request('http://127.0.0.1:3001/api/auth/logout', {
+        headers: { 'sec-fetch-site': 'cross-site' },
+      }),
+    );
+    expect(response.status).toBe(403);
   });
 });

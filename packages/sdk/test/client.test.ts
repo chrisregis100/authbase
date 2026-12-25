@@ -84,13 +84,32 @@ describe('AuthBaseClient relying-party flow', () => {
       redirectUri: op.redirectUri,
     });
     await client.handleCallback({
-      callbackUrl: `${op.redirectUri}?code=${code}&state=${authorization.state}`,
+      callbackUrl: `${op.redirectUri}?code=${code}&state=${authorization.state}&iss=${encodeURIComponent(op.issuer)}`,
       expectedState: authorization.state,
       expectedNonce: authorization.nonce,
       codeVerifier: authorization.codeVerifier,
     });
     expect(op.lastTokenRequest?.get('client_secret')).toBeNull();
     expect(CLIENT_SECRET.length).toBeGreaterThan(0);
+  });
+
+  it('rejects a callback that omits iss', async () => {
+    op = await startMockOp();
+    const client = createAuthBaseClient(clientConfig(op));
+    const authorization = await client.createAuthorizationUrl();
+    const code = op.issueCode({
+      nonce: authorization.nonce,
+      codeChallenge: computeS256CodeChallenge(authorization.codeVerifier),
+      redirectUri: op.redirectUri,
+    });
+    await expect(
+      client.handleCallback({
+        callbackUrl: `${op.redirectUri}?code=${code}&state=${authorization.state}`,
+        expectedState: authorization.state,
+        expectedNonce: authorization.nonce,
+        codeVerifier: authorization.codeVerifier,
+      }),
+    ).rejects.toMatchObject({ code: 'ISSUER_MISMATCH' });
   });
 
   it('rejects a bad state, a mismatched iss and a bad nonce on callback', async () => {
