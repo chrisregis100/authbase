@@ -1,0 +1,13 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'tests/*'
+
+# Single source of truth for tooling versions shared by every workspace.
+# Reference them with `"<name>": "catalog:"` in a package.json.
+catalog:
+  '@types/node': ^22.19.0
+  eslint: ^10.17.0
+  prettier: ^3.10.3
+  typescript: ~5.9.3
+  vitest: ^5.1.2
