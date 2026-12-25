@@ -306,6 +306,13 @@ describe('reset guard', () => {
     ['a repeated host parameter', `${LOCAL_URL}?host=localhost&host=${REMOTE_HOST}`, REMOTE_HOST],
     ['a percent-encoded key', `${LOCAL_URL}?%68ost=${REMOTE_HOST}`, REMOTE_HOST],
     [
+      // The malformed escape makes node-postgres re-encode the whole string, so
+      // that it no longer reads h%6fst as a second, local, host parameter.
+      'a later localhost host parameter that node-postgres does not read as one',
+      `${LOCAL_URL}?host=${REMOTE_HOST}&h%6fst=localhost&x=%zz`,
+      REMOTE_HOST,
+    ],
+    [
       'a percent-encoded remote host',
       `postgres://a:${SECRET}@db%2Eprod%2Eexample%2Ecom/a`,
       REMOTE_HOST,
