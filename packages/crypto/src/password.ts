@@ -57,8 +57,15 @@ function normalizePassword(password: string): string {
 /**
  * Reads the parameters of a stored hash and refuses anything this package would not have produced,
  * so a tampered row cannot downgrade the algorithm or make one verification allocate gigabytes.
+ *
+ * `users.password_hash` is `text NOT NULL`: a value that is not a string never comes from a row,
+ * always from the calling code, for instance a lookup that found no account. It is reported as
+ * `INVALID_ARGUMENT`, not as a stored hash that was altered.
  */
 function readMemoryCost(passwordHash: string): number {
+  if (typeof passwordHash !== 'string') {
+    throw new CryptoError('INVALID_ARGUMENT', 'Password hash must be a string');
+  }
   let parameters;
   try {
     parameters = parseOptions(passwordHash);
@@ -115,6 +122,9 @@ export async function hashPassword(
  * `INVALID_PASSWORD_HASH` speaks of the stored row only, so that it can raise an alert. The
  * submitted password is checked first: one that is not a string throws `INVALID_ARGUMENT`,
  * whatever the stored hash, and a malformed request cannot pass for an altered row.
+ *
+ * A `passwordHash` that is not a string throws `INVALID_ARGUMENT` too, without computing anything.
+ * When no account matches, pass the hash of `createDummyPasswordHash`, never `undefined`.
  */
 export async function verifyPassword(password: string, passwordHash: string): Promise<boolean> {
   const normalized = normalizePassword(password);
@@ -135,7 +145,11 @@ export async function createDummyPasswordHash(options: PasswordHashOptions = {})
   return hashPassword(randomBytes(32).toString('base64url'), options);
 }
 
-/** Whether a stored hash was computed with a memory cost other than the one in `options`. */
+/**
+ * Whether a stored hash was computed with a memory cost other than the one in `options`. Throws
+ * `INVALID_PASSWORD_HASH` for a stored hash that is malformed or outside the `SEC-03` parameters,
+ * and `INVALID_ARGUMENT` for a `passwordHash` that is not a string.
+ */
 export function passwordHashNeedsRehash(
   passwordHash: string,
   options: PasswordHashOptions = {},
