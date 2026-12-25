@@ -363,6 +363,7 @@ describe('a keyring that createMasterKeyring did not build', () => {
     ['a string of 32 characters', 'k'.repeat(32)],
     ['a raw 32-byte buffer', keyV1],
     ['a 16-byte secret KeyObject', createSecretKey(randomBytes(16))],
+    ['a 64-byte secret KeyObject', createSecretKey(randomBytes(64))],
     ['a private KeyObject', generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey],
     ['an object that looks like a 32-byte KeyObject', { type: 'secret', symmetricKeySize: 32 }],
   ])('is refused when its key is %s', (_label, key) => {
