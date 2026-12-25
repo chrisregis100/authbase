@@ -1,13 +1,13 @@
 # ADR-0003 — Durcissement du schéma et des invariants après la revue de la Phase 0
 
-| Champ         | Valeur                                                                                                                                                                                                                                               |
-| :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée                                                                                                                     |
-| Date          | 25 décembre 2026                                                                                                                                                                                                                                     |
-| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                           |
-| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                         |
-| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), à appliquer à la version 1.2.0 |
-| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` pour la révision                                                                                    |
+| Champ         | Valeur                                                                                                                                                                                                                                                                                                                                                                     |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée                                                                                                                                                                                                                                           |
+| Date          | 25 décembre 2026                                                                                                                                                                                                                                                                                                                                                           |
+| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                                                                                                                                                 |
+| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                                                                                                                                               |
+| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), et A25 ([révision sur le coût Argon2](#révision-du-25-décembre-2026--coût-argon2-et-canal-temporel-de-la-connexion)), à appliquer à la version 1.2.0 |
+| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` et remarque de relecture sur la PR #5 pour les révisions                                                                                                                                                                  |
 
 ## Contexte
 
@@ -111,13 +111,13 @@ retirer les clés étrangères d'abord.
 
 Décisions de la revue qui ne modifient pas la spécification, et leur destination :
 
-| Constat                                                                                                            | Suite                                                                                                                           |
-| :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
-| La garde de longueur du poivre ne s'applique pas à une chaîne                                                      | Correction demandée dans `@authbase/crypto` (PR #2) ; ligne C10 de la checklist.                                                |
-| `constantTimeEqual('', '')` renvoie vrai                                                                           | À documenter dans `@authbase/crypto` (PR #2) ; l'appelant refuse une valeur vide avant toute comparaison (ligne C3).            |
-| Canal temporel entre un hash à l'ancien coût Argon2 et le hash factice                                             | Phase 1 : re-hachage à la connexion réussie quand les paramètres stockés diffèrent de la configuration (ligne V1, menace I-01). |
-| Argon2 occupe le pool de threads                                                                                   | Phase 1 : limite de débit avant tout hachage, file bornée de vérifications (menace D-01).                                       |
-| Une session purgée alors qu'un refresh token vivant la référence détache ce jeton de sa révocation « par session » | Phase 1 : la purge ne supprime une session que si aucun refresh token non révoqué et non expiré ne la référence (ligne V15).    |
+| Constat                                                                                                            | Suite                                                                                                                                                                                                                                                                                             |
+| :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| La garde de longueur du poivre ne s'applique pas à une chaîne                                                      | Correction demandée dans `@authbase/crypto` (PR #2) ; ligne C10 de la checklist.                                                                                                                                                                                                                  |
+| `constantTimeEqual('', '')` renvoie vrai                                                                           | À documenter dans `@authbase/crypto` (PR #2) ; l'appelant refuse une valeur vide avant toute comparaison (ligne C3).                                                                                                                                                                              |
+| Canal temporel entre un hash à l'ancien coût Argon2 et le hash factice                                             | Modifie la spécification depuis la [révision du 25 décembre 2026](#révision-du-25-décembre-2026--coût-argon2-et-canal-temporel-de-la-connexion) : une vérification par coût en usage et re-hachage à la connexion réussie (A25, ligne V1, menace I-01). Le re-hachage seul ne ferme pas ce canal. |
+| Argon2 occupe le pool de threads                                                                                   | Phase 1 : limite de débit avant tout hachage, file bornée de vérifications (menace D-01).                                                                                                                                                                                                         |
+| Une session purgée alors qu'un refresh token vivant la référence détache ce jeton de sa révocation « par session » | Phase 1 : la purge ne supprime une session que si aucun refresh token non révoqué et non expiré ne la référence (ligne V15).                                                                                                                                                                      |
 
 ## Amendements à la spécification
 
@@ -453,3 +453,160 @@ Exécuté, sur PostgreSQL 16.16 :
 Non vérifié : PostgreSQL ailleurs qu'en version 16 ; le service JWKS, qui n'existe pas encore ;
 l'effet de la contrainte sur une clé d'un algorithme futur, qui demandera une migration des deux
 contraintes.
+
+## Révision du 25 décembre 2026 — coût Argon2 et canal temporel de la connexion
+
+Écrite après une remarque de relecture sur la PR #5. Elle corrige la ligne « Canal temporel » du
+tableau des décisions de la section 2, la ligne V1 de la checklist et la menace I-01, qui
+présentaient le re-hachage à la connexion réussie comme la fermeture de ce canal.
+
+### Constat
+
+Le re-hachage ne s'exécute qu'à une connexion réussie. Tant que le titulaire d'un compte ne s'est
+pas reconnecté, son hash garde le coût mémoire en vigueur à sa création. Une tentative échouée sur
+ce compte dure le temps d'une vérification à ce coût ; une tentative sur un email inconnu dure le
+temps d'une vérification du hash factice, au coût configuré. Juste après un changement de
+`ARGON2_MEMORY_COST_KIB`, tous les comptes existants sont dans ce cas.
+
+Mesuré avec `@authbase/crypto` (`add2006`), médiane de 41 vérifications d'un mot de passe faux, sur
+la machine de revue :
+
+| Coût mémoire du hash | Durée d'une vérification |
+| :------------------- | :----------------------- |
+| 19 456 Kio           | 11 ms                    |
+| 32 768 Kio           | 21 ms                    |
+| 65 536 Kio           | 44 ms                    |
+| 131 072 Kio          | 103 ms                   |
+| 262 144 Kio          | 269 ms                   |
+
+Entre un compte resté à 19 456 Kio et un email inconnu, coût configuré à 65 536 Kio, l'écart est de
+34 ms, pour une dispersion de l'ordre de 4 ms entre deux mesures de la même opération. Une ou deux requêtes
+suffisent à le lire, sans verrouiller le compte ni émettre d'autre événement qu'un échec de
+connexion.
+
+### Options étudiées
+
+| Option                                                                   | Ce qu'elle ferme                                                        | Ce qu'elle coûte                                                                                                                                                                  |
+| :----------------------------------------------------------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Re-hachage à la connexion réussie, seul (état antérieur)                 | Rien pour un compte dont le titulaire ne se reconnecte pas              | Rien                                                                                                                                                                              |
+| Risque résiduel accepté et borné                                         | Rien ; le canal est écrit dans les hypothèses                           | Rien à l'exécution. Relever le coût, ce qui est souhaitable, rend tous les comptes énumérables en silence jusqu'à leur prochaine connexion                                        |
+| Durée plancher des réponses en échec                                     | L'écart, tant que l'attente et le calcul restent sous le plancher       | Aucun calcul de plus. Ne tient plus quand la file Argon2 est chargée, ce qu'un attaquant provoque (D-01) ; la propriété ne se vérifie que par une mesure de durée                 |
+| Conversion en une fois des anciens hash (hash, au nouveau coût, du hash) | Le canal, dès la conversion                                             | Un second format de hash stocké, une contrainte `CHECK` et une vérification à deux étages dans `@authbase/crypto`, qui restent tant qu'un compte converti ne s'est pas reconnecté |
+| Une vérification par coût en usage, à chaque tentative (retenue)         | Le canal : chaque tentative exécute la même suite d'opérations Argon2id | La somme des coûts en usage au lieu d'un seul. Rien quand un seul coût est en usage, ce qui est l'état normal                                                                     |
+
+### Décision
+
+Une vérification par coût en usage, complétée par le re-hachage à la connexion réussie, qui seul
+fait disparaître un ancien coût. C'est le principe de la correction proposée en relecture ; la
+décision en fixe l'ensemble des coûts, l'ordre, ce qui se passe pour un compte verrouillé et ce qui
+se teste.
+
+- **Coûts en usage** : le coût configuré et chaque coût mémoire encore présent dans
+  `users.password_hash`, lus au démarrage du service par une requête qui parcourt `users` ; un
+  coût rencontré ensuite dans un hash et absent de l'ensemble y est ajouté. Le service calcule un
+  hash factice par coût.
+- **Suite** : une vérification par coût en usage, dans l'ordre croissant, l'une après l'autre et
+  jusqu'à la dernière quel que soit le résultat des précédentes. Le hash du compte est vérifié à
+  son propre coût, le hash factice aux autres ; sans compte, le hash factice à chaque coût.
+  L'existence du compte, le résultat et le statut ne sont évalués qu'après la dernière.
+- **Vérifications successives, pas simultanées** : le pic de mémoire reste celui du coût le plus
+  élevé, et chaque vérification passe par la file bornée de D-01.
+- **Compte verrouillé** : inchangé, `423` sans aucune vérification (`FR-AUTH-05`). C'est une limite,
+  traitée plus bas.
+
+Le coût de la décision, calculé à partir des durées mesurées :
+
+| Coût configuré | Autre coût en usage | Travail Argon2id par tentative  |
+| :------------- | :------------------ | :------------------------------ |
+| 65 536 Kio     | aucun               | Inchangé                        |
+| 65 536 Kio     | 19 456 Kio          | + 26 % (55 ms au lieu de 44 ms) |
+| 131 072 Kio    | 65 536 Kio          | + 42 %                          |
+| 19 456 Kio     | 65 536 Kio          | × 4,9 (55 ms au lieu de 11 ms)  |
+| 19 456 Kio     | 262 144 Kio         | × 25                            |
+
+Relever le coût est donc bon marché. L'abaisser ne réduit le travail de la connexion que lorsque
+plus aucun hash ne porte l'ancien coût : c'est déjà vrai, sans cette décision, de toute tentative
+sur un compte resté à l'ancien coût ; la décision l'étend aux tentatives sur les autres emails. Les
+limites de débit de la section 6.3 s'appliquent avant tout hachage et bornent ce travail par
+adresse IP. Un changement de coût dans un environnement qui détient des comptes devient une
+opération consignée (checklist, L4).
+
+Sur la suite construite avec les fonctions que `@authbase/crypto` exporte aujourd'hui
+(`createDummyPasswordHash`, `verifyPassword`, `passwordHashNeedsRehash`), coûts en usage 19 456 et
+65 536 Kio : la suite d'opérations est la même dans les cinq cas essayés (email inconnu, mot de
+passe faux ou juste sur un compte à chaque coût), et l'écart entre les trois cas d'échec passe de
+34 ms à 2 ms, sous la dispersion de la mesure.
+
+L'amendement ne touche aucune décision figée `DEC-01` à `DEC-04` ni le périmètre produit : aucune
+réponse, aucun écran, aucune variable d'environnement ne change.
+
+### A25 — Section 6.1, `SEC-03` et `SEC-13` ; section 2.1, `FR-AUTH-04`
+
+Dans `SEC-03`, remplacer la phrase « Exécution obligatoire d'un `verify` sur hash factice lors d'un
+login sur email inconnu. » par :
+
+> **Coûts en usage** : le `memoryCost` configuré et chaque `memoryCost` encore présent dans `users.password_hash`, lus au démarrage ; un coût rencontré ensuite dans un hash stocké s'y ajoute. Un hash factice est calculé par coût en usage. Toute tentative de connexion qui n'est pas arrêtée par une limite de débit ou par un verrouillage exécute une vérification Argon2id par coût en usage, dans l'ordre croissant, l'une après l'autre et jusqu'à la dernière : celle du hash du compte à son propre coût, celle du hash factice aux autres coûts ; sans compte, celle du hash factice à chaque coût. L'existence du compte, le résultat et le statut ne sont évalués qu'ensuite. À la connexion réussie, un hash dont le coût diffère du coût configuré est recalculé au coût configuré.
+
+Dans `FR-AUTH-04`, remplacer « vérifie le hash Argon2id. Si l'utilisateur n'existe pas, exécute une
+vérification Argon2id sur un hash factice pré-calculé. » par :
+
+> exécute la suite de vérifications Argon2id de `SEC-03`, la même que le compte existe ou non et quel que soit son statut.
+
+et, dans la même cellule, après « remet `failed_login_attempts = 0` et `locked_until = NULL` »,
+ajouter :
+
+> et recalcule le hash au coût configuré s'il en diffère (`SEC-03`)
+
+Dans `SEC-13`, remplacer « Temps de réponse harmonisé (Argon2id factice) et réponses génériques
+identiques sur » par :
+
+> Même suite d'opérations Argon2id (`SEC-03` pour la connexion, hash factice pour l'inscription) et réponses génériques identiques sur
+
+### Tests que l'implémentation doit avoir
+
+La propriété se vérifie sur la suite d'opérations, observée par un vérificateur injecté ou espionné,
+et non sur une durée.
+
+| #   | Test                                                                                                                                                                                                                             |
+| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V1a | Deux coûts en usage : la suite des vérifications (nombre, coûts, ordre) est la même pour un email inconnu, un mot de passe faux sur un compte à chaque coût, un mot de passe juste, un compte `suspended` et un compte `deleted` |
+| V1b | Un seul coût en usage : une vérification et une seule par tentative                                                                                                                                                              |
+| V1c | Les vérifications qui suivent celle du compte s'exécutent que le mot de passe soit juste ou faux                                                                                                                                 |
+| V1d | Au démarrage sur une base qui contient un hash à un autre coût que le coût configuré, les deux coûts sont en usage                                                                                                               |
+| V1e | Une connexion réussie sur un compte à l'ancien coût réécrit le hash au coût configuré ; quand le dernier est réécrit, le démarrage suivant n'a plus qu'un coût en usage                                                          |
+| V1f | Compte verrouillé : `423` et aucune vérification                                                                                                                                                                                 |
+
+### Ce que la décision ne ferme pas
+
+| Limite                                                                                                                                                                                                                                                             | Nature                                                                                                                                                                                                                                                     |
+| :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Le verrouillage répond `423` pour un compte existant seulement (`FR-AUTH-05`) : au plus six tentatives sur un email disent s'il a un compte                                                                                                                        | Écrit dans la spécification, indépendant du coût Argon2. Bruyant : le compte est verrouillé 5 min et `auth.account_locked` est émis. Non tranché ici : [hypothèse H11](../security/threat-model.md#5-risques-résiduels-et-hypothèses) du modèle de menaces |
+| Ce qui entoure les vérifications diffère encore selon que le compte existe : l'incrément de `failed_login_attempts` n'a lieu que pour un compte                                                                                                                    | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1                                                                                                                                                                                           |
+| Entre le démarrage d'une instance et la première rencontre d'un hash à un coût apparu depuis (deux instances de configurations différentes pendant un déploiement), ce coût manque à la suite de cette instance                                                    | Fenêtre bornée au déploiement ; déduit                                                                                                                                                                                                                     |
+| La durée totale d'une tentative dit combien de coûts sont en usage                                                                                                                                                                                                 | Ce n'est pas un secret                                                                                                                                                                                                                                     |
+| Un compte dont le titulaire ne revient jamais garde son coût en usage indéfiniment. En sortir demanderait d'invalider ces hash, donc d'imposer une réinitialisation : c'est une décision de périmètre produit, qui relèverait de Régis KIKI et n'est pas prise ici | Conséquence assumée                                                                                                                                                                                                                                        |
+
+Le verrouillage est la limite qui compte. Le modèle de menaces ne la relevait pas : I-01 décrivait
+des réponses identiques sur `login` alors que `423` distingue un compte existant dès la sixième
+tentative. Elle ne retire pas son intérêt à la décision : le canal temporel se lit en une ou deux
+requêtes et en silence, le verrouillage en six, en verrouillant le compte. La fermer modifie ce que
+voit le titulaire d'un compte verrouillé (réponse générique à la place de `423` et de
+`retryAfterSec`) ou la sémantique du compteur (`FR-AUTH-05`) : cela touche le périmètre produit, et
+aucun amendement n'est écrit ici.
+
+### Pour `@authbase/crypto`
+
+Rien à changer pour appliquer A25. Le coût d'un hash stocké se déduit aujourd'hui de
+`passwordHashNeedsRehash(hash, { memoryCostKiB })`, essayé pour chaque coût en usage ; une fonction
+qui rend directement le coût mémoire d'un hash stocké, après les mêmes contrôles que
+`verifyPassword`, éviterait cette boucle. À ajouter avec le service de connexion, en Phase 1.
+
+### Vérifications
+
+Exécuté : les durées par coût ; la suite à deux coûts et la suite d'origine, dans les cinq cas ; la
+requête qui lit les coûts stockés, sur la migration `0000` de `7bd7f04` avec des hash de
+`@authbase/crypto` à trois coûts.
+
+Non vérifié : la connexion elle-même, qui n'existe pas ; la durée mesurée à travers le réseau et le
+reverse proxy ; le comportement de la file Argon2 sous charge ; une autre machine que celle de la
+revue, dont dépendent les durées mais pas la suite d'opérations.
