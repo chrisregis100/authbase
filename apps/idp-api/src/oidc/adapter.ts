@@ -14,6 +14,7 @@ import type { Redis } from 'ioredis';
 import type { Adapter, AdapterPayload } from 'oidc-provider';
 
 import { loadSessionByToken } from '../services/session.js';
+import { accountGrantIndexKey } from './existing-grant.js';
 
 const HASHED_MODELS = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken', 'Session']);
 const GRANTABLE_MODELS = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken']);
@@ -59,6 +60,7 @@ export class OidcAdapter implements Adapter {
       await this.#mirrorRefreshToken(id, payload);
     }
     if (this.#name === 'Grant') {
+      await this.#indexAccountGrant(id, payload, ttl);
       await this.#mirrorGrant(payload);
     }
   }
@@ -141,6 +143,9 @@ export class OidcAdapter implements Adapter {
     const payload = parsePayload(raw);
     if (typeof payload.uid === 'string') {
       await this.#deps.redis.del(this.#uidKey(payload.uid));
+    }
+    if (this.#name === 'Grant') {
+      await this.#dropAccountGrantIndex(id, payload);
     }
   }
 
@@ -409,6 +414,28 @@ export class OidcAdapter implements Adapter {
         expiresAt,
       })
       .onConflictDoNothing();
+  }
+
+  async #indexAccountGrant(
+    grantId: string,
+    payload: AdapterPayload,
+    ttl: number | undefined,
+  ): Promise<void> {
+    if (typeof payload.accountId !== 'string' || typeof payload.clientId !== 'string') {
+      return;
+    }
+    await this.#setIndex(accountGrantIndexKey(payload.accountId, payload.clientId), grantId, ttl);
+  }
+
+  async #dropAccountGrantIndex(grantId: string, payload: AdapterPayload): Promise<void> {
+    if (typeof payload.accountId !== 'string' || typeof payload.clientId !== 'string') {
+      return;
+    }
+    const key = accountGrantIndexKey(payload.accountId, payload.clientId);
+    const current = await this.#deps.redis.get(key);
+    if (current === grantId) {
+      await this.#deps.redis.del(key);
+    }
   }
 
   async #mirrorGrant(payload: AdapterPayload): Promise<void> {

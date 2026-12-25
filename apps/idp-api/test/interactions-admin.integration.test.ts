@@ -270,6 +270,48 @@ describe.skipIf(!infraAvailable)('OIDC interactions and admin APIs', () => {
     expect(forced.location).toMatch(/\/consent\?interaction=/);
   });
 
+  it('does not restore a revoked first-party consent on the next authorize', async () => {
+    const user = await seedUser(harness, { email: 'revoke-grant@example.com', verified: true });
+    const started = await startAuthorize(origin, { clientId: FIRST_PARTY_CLIENT_ID });
+    let cookies = cookieHeaderFrom(started.cookies);
+    const csrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(csrf.response, cookies);
+    const login = await postJson(
+      origin,
+      `/api/v1/interactions/${started.uid}/login`,
+      { token: csrf.token, cookie: cookies },
+      { email: user.email, password: TEST_PASSWORD },
+    );
+    expect(login.status).toBe(200);
+    cookies = cookieHeader(login, cookies);
+    const granted = await resumeAuthorize(origin, started.uid, cookies);
+    expect(new URL(granted.headers.get('location') ?? '').searchParams.get('code')).toBeTruthy();
+    cookies = cookieHeader(granted, cookies);
+
+    const revokeCsrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(revokeCsrf.response, cookies);
+    const revoked = await fetch(`${origin}/api/v1/account/apps/${FIRST_PARTY_CLIENT_ID}`, {
+      method: 'DELETE',
+      headers: proxyHeaders({
+        origin: TEST_ORIGIN,
+        cookie: cookies,
+        [CSRF_HEADER_NAME]: revokeCsrf.token,
+      }),
+    });
+    expect(revoked.status).toBe(204);
+
+    const again = await startAuthorize(origin, {
+      clientId: FIRST_PARTY_CLIENT_ID,
+      cookie: cookies,
+    });
+    expect(again.location).toMatch(/\/consent\?interaction=/);
+    const stored = await harness.database.pool.query<{ revoked_at: Date | null }>(
+      'SELECT revoked_at FROM consents WHERE user_id = $1',
+      [user.id],
+    );
+    expect(stored.rows[0]?.revoked_at).not.toBeNull();
+  });
+
   it('skips consent when requested scopes are already granted and prompts for extras', async () => {
     const user = await seedUser(harness, { email: 'incremental@example.com', verified: true });
     const started = await startAuthorize(origin);

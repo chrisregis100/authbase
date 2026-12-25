@@ -1,5 +1,7 @@
 import type { Redis } from 'ioredis';
 
+import { accountGrantIndexKey } from '../oidc/existing-grant.js';
+
 const GRANT_KEY_PREFIX = 'oidc:Grant:';
 const GRANT_INDEX_PREFIX = 'oidc:grant:';
 const REFRESH_TOKEN_KEY_PREFIX = 'oidc:RefreshToken:';
@@ -49,6 +51,7 @@ export async function deleteOidcGrantsForClient(options: {
   for (const grantId of grantIds) {
     await options.redis.del(`${GRANT_INDEX_PREFIX}${grantId}`);
   }
+  await options.redis.del(accountGrantIndexKey(options.accountId, options.clientId));
 }
 
 /**
@@ -68,6 +71,9 @@ export async function deleteOidcArtifactsForClient(options: {
     const grantId = key.slice(GRANT_KEY_PREFIX.length);
     grantIds.add(grantId);
     await options.redis.del(key);
+    if (typeof payload.accountId === 'string' && payload.accountId.length > 0) {
+      await options.redis.del(accountGrantIndexKey(payload.accountId, options.clientId));
+    }
   });
 
   await scanPrefixedKeys(options.redis, `${REFRESH_TOKEN_KEY_PREFIX}*`, async (key, raw) => {
