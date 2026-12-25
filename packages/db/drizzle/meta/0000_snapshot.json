@@ -1,5 +1,5 @@
 {
-  "id": "9865be88-0fb7-49f7-b4aa-a9be236954b8",
+  "id": "66043449-c3cf-4ad7-86a7-3e8c7e5b3bb1",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1317,7 +1317,7 @@
         },
         "signing_keys_public_jwk_check": {
           "name": "signing_keys_public_jwk_check",
-          "value": "jsonb_typeof(\"signing_keys\".\"public_jwk\") = 'object' AND \"signing_keys\".\"public_jwk\" - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND (\"signing_keys\".\"public_jwk\"->>'kid') IS NOT DISTINCT FROM \"signing_keys\".\"kid\" AND (\"signing_keys\".\"public_jwk\"->>'alg') IS NOT DISTINCT FROM \"signing_keys\".\"algorithm\""
+          "value": "(CASE \"signing_keys\".\"algorithm\" WHEN 'RS256' THEN \"signing_keys\".\"public_jwk\" = jsonb_object(ARRAY['kty', 'RSA', 'kid', \"signing_keys\".\"kid\", 'alg', 'RS256', 'use', 'sig', 'n', \"signing_keys\".\"public_jwk\"->>'n', 'e', 'AQAB']) AND (\"signing_keys\".\"public_jwk\"->>'n') ~ '^[A-Za-z0-9_-]+$' AND length(\"signing_keys\".\"public_jwk\"->>'n') IN (342, 512, 683) WHEN 'ES256' THEN \"signing_keys\".\"public_jwk\" = jsonb_object(ARRAY['kty', 'EC', 'kid', \"signing_keys\".\"kid\", 'alg', 'ES256', 'use', 'sig', 'crv', 'P-256', 'x', \"signing_keys\".\"public_jwk\"->>'x', 'y', \"signing_keys\".\"public_jwk\"->>'y']) AND (\"signing_keys\".\"public_jwk\"->>'x') ~ '^[A-Za-z0-9_-]{43}$' AND (\"signing_keys\".\"public_jwk\"->>'y') ~ '^[A-Za-z0-9_-]{43}$' ELSE false END) IS TRUE"
         },
         "signing_keys_private_key_encrypted_check": {
           "name": "signing_keys_private_key_encrypted_check",

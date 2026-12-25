@@ -84,13 +84,14 @@ export const signingKeys = pgTable(
       .where(sql`${table.status} = 'active'`),
     index('signing_keys_status_idx').on(table.status),
     check('signing_keys_algorithm_check', isOneOf(table.algorithm, SIGNING_KEY_ALGORITHMS)),
-    // An allowlist, not a denylist of private members: a denylist only looks at
-    // the top-level keys of an object, so it accepts a private JWK stored as a
-    // JSON string or inside an array. `IS NOT DISTINCT FROM` rather than `=`:
-    // a missing member yields NULL, which `=` would let through.
+    // The column is compared to the public JWK rebuilt from the row: an extra
+    // member, a missing one, a value that is not a JSON string, or a constant
+    // that differs is refused. `IS TRUE`: a CHECK accepts NULL, which a JSON
+    // null member would produce. `ELSE false`: an algorithm added without its
+    // branch is refused. `jsonb_object` is IMMUTABLE; `jsonb_build_object` is not.
     check(
       'signing_keys_public_jwk_check',
-      sql`jsonb_typeof(${table.publicJwk}) = 'object' AND ${table.publicJwk} - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND (${table.publicJwk}->>'kid') IS NOT DISTINCT FROM ${table.kid} AND (${table.publicJwk}->>'alg') IS NOT DISTINCT FROM ${table.algorithm}`,
+      sql`(CASE ${table.algorithm} WHEN 'RS256' THEN ${table.publicJwk} = jsonb_object(ARRAY['kty', 'RSA', 'kid', ${table.kid}, 'alg', 'RS256', 'use', 'sig', 'n', ${table.publicJwk}->>'n', 'e', 'AQAB']) AND (${table.publicJwk}->>'n') ~ '^[A-Za-z0-9_-]+$' AND length(${table.publicJwk}->>'n') IN (342, 512, 683) WHEN 'ES256' THEN ${table.publicJwk} = jsonb_object(ARRAY['kty', 'EC', 'kid', ${table.kid}, 'alg', 'ES256', 'use', 'sig', 'crv', 'P-256', 'x', ${table.publicJwk}->>'x', 'y', ${table.publicJwk}->>'y']) AND (${table.publicJwk}->>'x') ~ '^[A-Za-z0-9_-]{43}$' AND (${table.publicJwk}->>'y') ~ '^[A-Za-z0-9_-]{43}$' ELSE false END) IS TRUE`,
     ),
     // `v<key version>:<iv>:<tag>:<ciphertext>` in unpadded base64url, with the
     // 12-byte IV and 16-byte tag of AES-256-GCM. The version of the envelope

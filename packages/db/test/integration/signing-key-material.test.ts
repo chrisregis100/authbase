@@ -16,10 +16,10 @@ import {
 import { insertSigningKey } from './support/fixtures.js';
 import { expectViolation, useDatabase } from './support/harness.js';
 
-// Sections 4.1 and 6 (A7) of the Phase 0 security review, findings D-1, D-4
-// and X-3. A JWKS endpoint that serves `public_jwk` as stored publishes
-// whatever the column holds: the database refuses anything but a public JWK
-// that names the row it is stored in.
+// Specification 1.3.0, section 5.2 table 8 (A23), findings D-1, D-4 and X-3.
+// A JWKS endpoint that serves `public_jwk` as stored publishes whatever the
+// column holds: the database refuses anything but the public JWK rebuilt from
+// the row. N1 to N11 live in `signing-key-public-jwk.test.ts`.
 
 const db = useDatabase();
 
