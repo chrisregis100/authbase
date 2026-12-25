@@ -14,7 +14,7 @@ function isAuthRoute(pathname: string, loginPath: string): boolean {
 
 function isProtectedPath(pathname: string, protectedPaths: readonly string[] | undefined): boolean {
   if (protectedPaths === undefined || protectedPaths.length === 0) {
-    return false;
+    return pathname !== '/';
   }
   return protectedPaths.some(
     (path) => pathname === path || pathname.startsWith(path.endsWith('/') ? path : `${path}/`),
@@ -41,7 +41,6 @@ export async function withAuthBaseMiddleware(
     sessionSecret: options.sessionSecret,
     request,
     ...(options.cookiePrefix === undefined ? {} : { cookiePrefix: options.cookiePrefix }),
-    secureCookies: shouldUseSecureCookies(request.url),
   });
   if (session !== null) {
     return null;

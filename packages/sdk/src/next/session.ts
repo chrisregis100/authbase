@@ -81,7 +81,8 @@ function sessionCookieCandidates(prefix: string, options: GetServerSessionOption
     return [cookieBaseName(prefix, 'session', options.secureCookies)];
   }
   if (options.request !== undefined) {
-    return [cookieBaseName(prefix, 'session', shouldUseSecureCookies(options.request.url))];
+    const secure = shouldUseSecureCookies(options.request.url);
+    return [cookieBaseName(prefix, 'session', secure), cookieBaseName(prefix, 'session', !secure)];
   }
   return [cookieBaseName(prefix, 'session', true), cookieBaseName(prefix, 'session', false)];
 }

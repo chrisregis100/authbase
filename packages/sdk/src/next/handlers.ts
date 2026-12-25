@@ -82,12 +82,52 @@ function writeEncryptedCookie(
   }));
 }
 
+function cookieSecureFlag(name: string, requestSecure: boolean): boolean {
+  return name.startsWith('__Host-') || requestSecure;
+}
+
 function clearNamedCookies(
   name: string,
   cookies: Map<string, string>,
   secure: boolean,
 ): CookieRecord[] {
-  return clearCookieNames(name, cookies).map((cookieName) => expiredCookie(cookieName, secure));
+  return clearCookieNames(name, cookies).map((cookieName) =>
+    expiredCookie(cookieName, cookieSecureFlag(cookieName, secure)),
+  );
+}
+
+function cookieFamilyNames(prefix: string, kind: 'tx' | 'session'): string[] {
+  return [cookieBaseName(prefix, kind, true), cookieBaseName(prefix, kind, false)];
+}
+
+function clearCookieFamily(
+  prefix: string,
+  kind: 'tx' | 'session',
+  cookies: Map<string, string>,
+  secure: boolean,
+): CookieRecord[] {
+  return cookieFamilyNames(prefix, kind).flatMap((name) =>
+    clearNamedCookies(name, cookies, secure),
+  );
+}
+
+function readCookieFamily(
+  cookies: Map<string, string>,
+  prefix: string,
+  kind: 'tx' | 'session',
+  preferredSecure: boolean,
+): { name: string; envelope: string } | undefined {
+  const names = [
+    cookieBaseName(prefix, kind, preferredSecure),
+    cookieBaseName(prefix, kind, !preferredSecure),
+  ];
+  for (const name of names) {
+    const envelope = readChunkedCookie(cookies, name);
+    if (envelope !== undefined) {
+      return { name, envelope };
+    }
+  }
+  return undefined;
 }
 
 function resolveReturnTo(request: Request, fallback: string): string {
@@ -148,17 +188,16 @@ export function createAuthBaseNextHandlers(
   async function callback(request: Request): Promise<Response> {
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
-    const txName = cookieBaseName(prefix, 'tx', secure);
     const sessionName = cookieBaseName(prefix, 'session', secure);
-    const envelope = readChunkedCookie(cookies, txName);
-    if (envelope === undefined) {
+    const transactionCookie = readCookieFamily(cookies, prefix, 'tx', secure);
+    if (transactionCookie === undefined) {
       return json(400, { error: 'invalid_transaction' });
     }
 
     let transaction;
     try {
       transaction = parseTransactionPayload(
-        decryptCookieValue(envelope, key, txName),
+        decryptCookieValue(transactionCookie.envelope, key, transactionCookie.name),
         Math.floor(Date.now() / 1000),
       );
     } catch {
@@ -174,7 +213,7 @@ export function createAuthBaseNextHandlers(
       return json(400, { error: 'callback_failed' });
     }
 
-    const clearTx = clearNamedCookies(txName, cookies, secure);
+    const clearTx = clearCookieFamily(prefix, 'tx', cookies, secure);
     try {
       const result = await client.handleCallback({
         callbackUrl: request.url,
@@ -193,7 +232,7 @@ export function createAuthBaseNextHandlers(
       };
       return redirect(transaction.returnTo, [
         ...clearTx,
-        ...clearNamedCookies(sessionName, cookies, secure),
+        ...clearCookieFamily(prefix, 'session', cookies, secure),
         ...writeEncryptedCookie(
           sessionName,
           JSON.stringify(session),
@@ -216,14 +255,13 @@ export function createAuthBaseNextHandlers(
     }
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
-    const sessionName = cookieBaseName(prefix, 'session', secure);
-    const envelope = readChunkedCookie(cookies, sessionName);
-    const clearSession = clearNamedCookies(sessionName, cookies, secure);
+    const sessionCookie = readCookieFamily(cookies, prefix, 'session', secure);
+    const clearSession = clearCookieFamily(prefix, 'session', cookies, secure);
     let idTokenHint: string | undefined;
-    if (envelope !== undefined) {
+    if (sessionCookie !== undefined) {
       try {
         const session = parseSessionPayload(
-          decryptCookieValue(envelope, key, sessionName),
+          decryptCookieValue(sessionCookie.envelope, key, sessionCookie.name),
           Math.floor(Date.now() / 1000),
         );
         idTokenHint = session.tokens.idToken;
@@ -243,14 +281,13 @@ export function createAuthBaseNextHandlers(
   function session(request: Request): Promise<Response> {
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
-    const sessionName = cookieBaseName(prefix, 'session', secure);
-    const envelope = readChunkedCookie(cookies, sessionName);
-    if (envelope === undefined) {
+    const sessionCookie = readCookieFamily(cookies, prefix, 'session', secure);
+    if (sessionCookie === undefined) {
       return Promise.resolve(json(401, { error: 'unauthenticated' }));
     }
     try {
       const payload = parseSessionPayload(
-        decryptCookieValue(envelope, key, sessionName),
+        decryptCookieValue(sessionCookie.envelope, key, sessionCookie.name),
         Math.floor(Date.now() / 1000),
       );
       return Promise.resolve(
@@ -258,7 +295,11 @@ export function createAuthBaseNextHandlers(
       );
     } catch {
       return Promise.resolve(
-        json(401, { error: 'unauthenticated' }, clearNamedCookies(sessionName, cookies, secure)),
+        json(
+          401,
+          { error: 'unauthenticated' },
+          clearCookieFamily(prefix, 'session', cookies, secure),
+        ),
       );
     }
   }

@@ -102,6 +102,9 @@ describe('Next.js App Router helpers', () => {
     );
     expect(logoutResponse.status).toBe(302);
     expect(logoutResponse.headers.get('Location')).toContain('/oauth/logout');
+    const logoutCookies = logoutResponse.headers.getSetCookie().join('\n');
+    expect(logoutCookies).toContain('authbase_rp_session=');
+    expect(logoutCookies).toContain('__Host-authbase_rp_session=');
     expect(computeS256CodeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).toBe(
       'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
     );
@@ -127,12 +130,54 @@ describe('Next.js App Router helpers', () => {
     expect(callbackResponse.headers.getSetCookie().join('\n')).not.toContain('Max-Age=0');
   });
 
-  it('does not treat auth routes as protected when protectedPaths is omitted', async () => {
-    const allowed = await withAuthBaseMiddleware(
+  it('protects application routes by default and leaves auth routes public', async () => {
+    const loginAllowed = await withAuthBaseMiddleware(
       new Request('http://127.0.0.1:3001/api/auth/login'),
       { sessionSecret: SESSION_SECRET },
     );
-    expect(allowed).toBeNull();
+    expect(loginAllowed).toBeNull();
+
+    const denied = await withAuthBaseMiddleware(new Request('http://127.0.0.1:3001/dashboard'), {
+      sessionSecret: SESSION_SECRET,
+    });
+    expect(denied?.status).toBe(302);
+  });
+
+  it('reads the session cookie when getServerSession is called with cookies only', async () => {
+    op = await startMockOp();
+    const client = createAuthBaseClient(clientConfig(op));
+    const handlers = createAuthBaseNextHandlers(client, {
+      sessionSecret: SESSION_SECRET,
+      defaultReturnTo: '/dashboard',
+    });
+    const loginResponse = await handlers.login(
+      new Request('http://127.0.0.1:3001/api/auth/login?returnTo=/dashboard'),
+    );
+    const authorizeUrl = new URL(loginResponse.headers.get('Location') ?? '');
+    const code = op.issueCode({
+      nonce: authorizeUrl.searchParams.get('nonce') ?? '',
+      codeChallenge: authorizeUrl.searchParams.get('code_challenge') ?? '',
+      redirectUri: op.redirectUri,
+    });
+    const callbackResponse = await handlers.callback(
+      new Request(
+        `${op.redirectUri}?code=${code}&state=${authorizeUrl.searchParams.get('state') ?? ''}&iss=${encodeURIComponent(op.issuer)}`,
+        { headers: { cookie: cookieHeaderFrom(loginResponse) } },
+      ),
+    );
+    const sessionPair = cookieHeaderFrom(callbackResponse);
+    const separator = sessionPair.indexOf('=');
+    const sessionName = sessionPair.slice(0, separator);
+    const sessionValue = sessionPair.slice(separator + 1);
+    const serverSession = await getServerSession({
+      sessionSecret: SESSION_SECRET,
+      cookies: {
+        get(name: string) {
+          return name === sessionName ? { value: sessionValue } : undefined;
+        },
+      },
+    });
+    expect(serverSession?.user.sub).toBe(USER_SUB);
   });
 
   it('rejects a cross-site logout navigation', async () => {
