@@ -1,5 +1,6 @@
 import {
   createDummyPasswordHash,
+  CryptoError,
   hashPassword,
   passwordHashNeedsRehash,
   verifyPassword,
@@ -28,8 +29,11 @@ export const defaultPasswordCrypto: PasswordCrypto = {
     try {
       passwordHashNeedsRehash(passwordHash);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof CryptoError && error.code === 'INVALID_PASSWORD_HASH') {
+        return false;
+      }
+      throw error;
     }
   },
 };
@@ -99,7 +103,7 @@ export async function runLoginVerificationSuite(options: {
       throw new Error('missing dummy password hash');
     }
     runtime.onVerify?.({ memoryCostKiB: cost, kind: useAccountHash ? 'account' : 'dummy' });
-    const verified = await verifyWithoutThrowing(runtime, password, hash);
+    const verified = await runtime.crypto.verify(password, hash);
     if (useAccountHash) {
       matched = verified;
     }
@@ -107,20 +111,8 @@ export async function runLoginVerificationSuite(options: {
 
   if (storedUsable && !runtime.costsInUse.includes(storedCost)) {
     runtime.onVerify?.({ memoryCostKiB: storedCost, kind: 'account' });
-    matched = await verifyWithoutThrowing(runtime, password, storedHash);
+    matched = await runtime.crypto.verify(password, storedHash);
   }
 
   return { matched: storedUsable && matched, storedHashUsable: storedUsable };
-}
-
-async function verifyWithoutThrowing(
-  runtime: AuthRuntime,
-  password: string,
-  passwordHash: string,
-): Promise<boolean> {
-  try {
-    return await runtime.crypto.verify(password, passwordHash);
-  } catch {
-    return false;
-  }
 }

@@ -129,4 +129,22 @@ describe('SEC-03 login verification suite', () => {
     ).resolves.toEqual({ matched: false, storedHashUsable: false });
     expect(calls).toEqual([{ memoryCostKiB: 19_456, kind: 'dummy' }]);
   });
+
+  it('propagates dummy-hash verification failures instead of treating them as bad credentials', async () => {
+    const crypto = fakeCrypto();
+    crypto.verify = () => Promise.reject(new Error('argon2 verify failed'));
+    const runtime = await prepareAuthRuntime({
+      memoryCostKiB: 19_456,
+      otherMemoryCostsKiB: [],
+      crypto,
+    });
+
+    await expect(
+      runLoginVerificationSuite({
+        runtime,
+        password: 'violet-orbit-lantern-92',
+        storedHash: undefined,
+      }),
+    ).rejects.toThrow('argon2 verify failed');
+  });
 });
