@@ -545,7 +545,7 @@ export const AUDIT_EVENT_METADATA_SCHEMAS = {
     viaInteraction: z.boolean(),
   }),
   'auth.login_failed': metadata({
-    reason: z.enum(['invalid_credentials', 'inactive_status']),
+    reason: z.enum(['invalid_credentials', 'inactive_status', 'account_locked']),
     failedAttempts: CountSchema.optional(),
   }),
   'auth.account_locked': metadata({

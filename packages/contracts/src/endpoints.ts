@@ -167,6 +167,12 @@ export const endpoints = {
       ...UNAVAILABLE,
     ],
   }),
+  /**
+   * A locked account answers `401 INVALID_CREDENTIALS`, the same status, headers and body as an
+   * unknown email, `requestId` aside (`FR-AUTH-04`, `FR-AUTH-05`, `SEC-13`; A26). The same
+   * `401` is returned when the success write is refused because `password_hash` is no longer
+   * the hash this attempt verified (A27).
+   */
   login: endpoint({
     method: 'post',
     path: '/api/v1/auth/login',
@@ -179,7 +185,6 @@ export const endpoints = {
       'VALIDATION_ERROR',
       'INVALID_CREDENTIALS',
       'CSRF_INVALID',
-      'ACCOUNT_LOCKED',
       'RATE_LIMITED',
       ...UNAVAILABLE,
     ],
@@ -251,6 +256,10 @@ export const endpoints = {
     responses: { 200: GetInteractionResponseSchema },
     errors: ['VALIDATION_ERROR', 'CLIENT_DISABLED', ...INTERACTION, ...UNAVAILABLE],
   }),
+  /**
+   * Same lockout and success-write rules as `login`: a locked account, and a refused success
+   * write, both answer `401 INVALID_CREDENTIALS` (`FR-AUTH-04`, `FR-AUTH-05`; A26, A27).
+   */
   interactionLogin: endpoint({
     method: 'post',
     path: '/api/v1/interactions/:uid/login',
@@ -267,7 +276,6 @@ export const endpoints = {
       'EMAIL_NOT_VERIFIED',
       'CLIENT_DISABLED',
       ...INTERACTION,
-      'ACCOUNT_LOCKED',
       'RATE_LIMITED',
       ...UNAVAILABLE,
     ],

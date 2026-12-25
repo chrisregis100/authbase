@@ -667,6 +667,7 @@ describe('audit event catalogue (specification, section 4.4)', () => {
     ['auth.login_success', { amr: ['pwd'], rememberMe: false }],
     ['auth.login_failed', { reason: 'unknown_email' }],
     ['auth.login_failed', { reason: 'wrong_password' }],
+    ['auth.login_failed', { reason: 'locked' }],
     ['auth.account_locked', { failedAttempts: 10 }],
     ['oidc.authorize_denied', { scopes: ['openid'] }],
     ['account.recovery_codes_regenerated', { count: 8 }],
@@ -683,7 +684,13 @@ describe('audit event catalogue (specification, section 4.4)', () => {
 
   it('does not distinguish an unknown email from a wrong password (SEC-13)', () => {
     const reasons = AUDIT_EVENT_METADATA_SCHEMAS['auth.login_failed'].shape.reason.options;
-    expect(reasons).toEqual(['invalid_credentials', 'inactive_status']);
+    expect(reasons).toEqual(['invalid_credentials', 'inactive_status', 'account_locked']);
+  });
+
+  it('records a login attempt during a lockout as account_locked (A26)', () => {
+    expect(parseAuditMetadata('auth.login_failed', { reason: 'account_locked' })).toEqual({
+      reason: 'account_locked',
+    });
   });
 });
 

@@ -3,7 +3,7 @@
 Single source of truth for the internal API of AuthBase SSO (`/healthz`, `/readyz`, `/api/v1/*`):
 Zod request and response schemas, inferred TypeScript types, canonical error codes, cursor
 pagination, the `audit_logs` event catalogue, scopes and OIDC claims, and the shared validation
-rules. It implements version `1.2.0` of the specification, Phase 1 endpoints only.
+rules. It implements version `1.6.0` of the specification, Phase 1 endpoints only.
 
 ## Entry points
 
@@ -334,6 +334,42 @@ contracts:
 A2, A4, A7 and A9 to A12 concern `@authbase/crypto`, `packages/db` and the server: no contract
 carries an RSA parameter, a hash, an encrypted envelope or an error of the database driver.
 
+## Decisions of specification 1.3.0
+
+Version `1.3.0` applies amendments A23 to A25 (ADR-0003; specification, section 10.5). A23 and A24
+are constraints of `packages/db`. A25 is the Argon2id verification sequence of the server
+(`SEC-03`). No contract carries a public JWK, a `CHECK` expression or a memory cost.
+
+## Decisions of specification 1.4.0
+
+Version `1.4.0` applies amendment A26. On both login routes (`POST /api/v1/auth/login` and
+`POST /api/v1/interactions/:uid/login`), a locked account answers `401 INVALID_CREDENTIALS`, the
+same status, headers and body as an unknown email, `requestId` aside (`FR-AUTH-04`, `FR-AUTH-05`,
+`SEC-13`). In these contracts:
+
+| Change                        | In the contracts                                                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| No `423`, no `ACCOUNT_LOCKED` | `ACCOUNT_LOCKED` left `API_ERROR_STATUS`; both login endpoints dropped it; `AccountLockedDetails` and `retryAfterSec` are gone                                           |
+| Audit of a locked attempt     | `auth.login_failed.reason` accepts `account_locked`, next to `invalid_credentials` and `inactive_status` (section 4.4). The API response still does not name the lockout |
+
+`/api/v1/auth/mfa/verify` is a Phase 2 route and is not in this package.
+
+## Decisions of specification 1.5.0
+
+Version `1.5.0` applies amendment A27. The success write of a login requires `password_hash` to
+equal the hash that attempt verified; otherwise the response is `401 INVALID_CREDENTIALS`, with
+no session and no MFA challenge (`FR-AUTH-04`, `FR-AUTH-05`, section 3.4). `FR-AUTH-07` and
+`FR-AUTH-08` update `password_hash` before revoking sessions, in the same transaction. No schema
+changes: both login routes already answer `INVALID_CREDENTIALS`, and the password-reset and
+password-change bodies are unchanged.
+
+## Decisions of specification 1.6.0
+
+Version `1.6.0` applies amendment A28. In Phase 1 a lockout sends an alert email, outside the
+request (`FR-AUTH-05`). After every `401 INVALID_CREDENTIALS`, `/login` shows the same generic
+message (`SEC-13`, section 7.2). The API response of A26 does not change: no schema, error code
+or OpenAPI status is added.
+
 ## Decisions on points the specification leaves open
 
 Names, codes and statuses come from the specification unchanged. Where it is silent or inconsistent,
@@ -348,7 +384,7 @@ the choice below applies until the specification is amended.
 | 5   | Body of `/readyz` when it answers `503`                                                            | `{ status: "not_ready", checks }`, each check `ok` or `error`                                                                                      |
 | 6   | Shape of `user` in the login response, of `client`, and of an audit log item                       | `user` as in `/auth/session`; `client` and audit items from the table columns, camelCase, without any secret                                       |
 | 7   | Format of timestamps in responses                                                                  | ISO-8601 UTC strings                                                                                                                               |
-| 8   | `details` of errors                                                                                | Optional, except: `fieldErrors` (+ `formErrors`) for validation errors, `violations` for the password policy, `retryAfterSec` for a locked account |
+| 8   | `details` of errors                                                                                | Optional, except: `fieldErrors` (+ `formErrors`) for validation errors, `violations` for the password policy                                       |
 | 9   | `FR-AUTH-02` forbids the local part of the email, whatever its length                              | The rule ignores local parts shorter than 3 characters. The length, in code points of the NFKC form, is settled by specification 1.2.0             |
 | 10  | `FR-AUTH-08` requires a new password "distinct from the old one" without an error code             | Violation `same_as_current` of `422 PASSWORD_POLICY_VIOLATION`                                                                                     |
 | 11  | Maximum length of an email                                                                         | 254 characters                                                                                                                                     |
@@ -374,5 +410,7 @@ judges the NFKC form that is hashed, the refusal of a malformed password, the re
 rejection cases and exact matching, the redaction of secrets in audit metadata in each writing that
 keeps them usable, the fact that no caller-chosen value can fail an audit event, the fifteen error
 codes of `/oauth/authorize` and the `other` fallback of their audit event, the type that tells the
-metadata to store from the one that was validated, the error table, the endpoint inventory against
-section 4.1, the OpenAPI document, and the absence of any Node.js dependency in the root entry.
+metadata to store from the one that was validated, the error table, the fact that both login
+routes answer a locked account with `401 INVALID_CREDENTIALS` and never `423 ACCOUNT_LOCKED`, the
+endpoint inventory against section 4.1, the OpenAPI document, and the absence of any Node.js
+dependency in the root entry.

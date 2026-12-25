@@ -26,6 +26,7 @@ interface Operation {
   parameters?: { name: string; in: string; required: boolean }[];
   requestBody?: { required: boolean; content: Record<string, { schema: { $ref?: string } }> };
   responses: Record<string, { description: string; content?: Record<string, unknown> }>;
+  'x-authbase-error-codes'?: string[];
 }
 
 interface Document {
@@ -162,13 +163,18 @@ describe('OpenAPI document', () => {
   });
 
   it('documents the details of the errors that have some', () => {
-    for (const name of [
-      'ApiError',
-      'ValidationErrorDetails',
-      'PasswordPolicyViolationDetails',
-      'AccountLockedDetails',
-    ]) {
+    for (const name of ['ApiError', 'ValidationErrorDetails', 'PasswordPolicyViolationDetails']) {
       expect(document.components.schemas, name).toHaveProperty(name);
+    }
+    expect(document.components.schemas).not.toHaveProperty('AccountLockedDetails');
+  });
+
+  it('does not document 423 ACCOUNT_LOCKED on either login route (A26)', () => {
+    for (const path of ['/api/v1/auth/login', '/api/v1/interactions/{uid}/login']) {
+      const operation = document.paths[path]?.post;
+      expect(operation, path).toBeDefined();
+      expect(operation?.responses, path).not.toHaveProperty('423');
+      expect(operation?.['x-authbase-error-codes'], path).not.toContain('ACCOUNT_LOCKED');
     }
   });
 });

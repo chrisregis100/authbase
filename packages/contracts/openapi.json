@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AuthBase SSO internal API",
-    "version": "1.2.0",
+    "version": "1.6.0",
     "description": "Endpoints served by `apps/idp-api` to `apps/web`. The OAuth 2.0 and OpenID Connect endpoints (`/oauth/*`, `/.well-known/*`) are described by their own specifications."
   },
   "servers": [
@@ -73,11 +73,6 @@
           }
         },
         "required": ["violations"]
-      },
-      "AccountLockedDetails": {
-        "type": "object",
-        "properties": { "retryAfterSec": { "type": "integer", "minimum": 0 } },
-        "required": ["retryAfterSec"]
       },
       "HealthzResponse": {
         "type": "object",
@@ -151,7 +146,6 @@
               "KEY_ROTATION_CONFLICT",
               "INTERACTION_EXPIRED",
               "PASSWORD_POLICY_VIOLATION",
-              "ACCOUNT_LOCKED",
               "RATE_LIMITED",
               "INTERNAL_ERROR",
               "SERVICE_UNAVAILABLE"
@@ -162,7 +156,7 @@
           "requestId": { "type": "string", "minLength": 1 }
         },
         "required": ["code", "message", "requestId"],
-        "description": "`details` is a `ValidationErrorDetails` for `VALIDATION_ERROR` and `INVALID_REDIRECT_URI`, a `PasswordPolicyViolationDetails` for `PASSWORD_POLICY_VIOLATION` and an `AccountLockedDetails` for `ACCOUNT_LOCKED`. It is optional for every other code."
+        "description": "`details` is a `ValidationErrorDetails` for `VALIDATION_ERROR` and `INVALID_REDIRECT_URI` and a `PasswordPolicyViolationDetails` for `PASSWORD_POLICY_VIOLATION`. It is optional for every other code."
       },
       "GetSessionResponse": {
         "oneOf": [
@@ -1088,7 +1082,6 @@
           "VALIDATION_ERROR",
           "INVALID_CREDENTIALS",
           "CSRF_INVALID",
-          "ACCOUNT_LOCKED",
           "RATE_LIMITED",
           "INTERNAL_ERROR",
           "SERVICE_UNAVAILABLE"
@@ -1120,12 +1113,6 @@
           },
           "403": {
             "description": "`CSRF_INVALID`",
-            "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
-            }
-          },
-          "423": {
-            "description": "`ACCOUNT_LOCKED`",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
             }
@@ -1525,7 +1512,6 @@
           "CLIENT_DISABLED",
           "INTERACTION_NOT_FOUND",
           "INTERACTION_EXPIRED",
-          "ACCOUNT_LOCKED",
           "RATE_LIMITED",
           "INTERNAL_ERROR",
           "SERVICE_UNAVAILABLE"
@@ -1584,12 +1570,6 @@
           },
           "410": {
             "description": "`INTERACTION_EXPIRED`",
-            "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
-            }
-          },
-          "423": {
-            "description": "`ACCOUNT_LOCKED`",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
             }
