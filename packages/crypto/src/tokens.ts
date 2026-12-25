@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isUint8Array } from 'node:util/types';
 
 import { BASE62_ALPHABET, randomString } from './encoding.js';
 import { CryptoError } from './errors.js';
@@ -41,18 +42,22 @@ export function constantTimeEqual(a: string | Uint8Array, b: string | Uint8Array
 
 /**
  * Storage form of a `client_secret` (`SEC-05`): lowercase hex HMAC-SHA-256 of the whole secret,
- * `ab_sec_` prefix included, keyed with `CLIENT_SECRET_PEPPER` (at least 32 bytes).
+ * `ab_sec_` prefix included, keyed with the decoded bytes of `CLIENT_SECRET_PEPPER` (at least 32).
  */
 export function hashClientSecret(clientSecret: string, pepper: Uint8Array): string {
-  if (pepper.byteLength < PEPPER_MIN_LENGTH_BYTES) {
+  // The pepper comes from configuration, which is untyped at run time. A string has no
+  // `byteLength`, so the length check alone would accept `''` as the HMAC key. `isUint8Array`
+  // rather than `instanceof`, which is false for an array created in another realm.
+  if (!isUint8Array(pepper) || pepper.byteLength < PEPPER_MIN_LENGTH_BYTES) {
     throw new CryptoError(
       'INVALID_ARGUMENT',
-      `Client secret pepper must be at least ${PEPPER_MIN_LENGTH_BYTES} bytes`,
+      `Client secret pepper must be a Uint8Array of at least ${PEPPER_MIN_LENGTH_BYTES} bytes`,
     );
   }
   return createHmac('sha256', pepper).update(clientSecret, 'utf8').digest('hex');
 }
 
+/** Whether `clientSecret` has the stored hash. Throws on a pepper `hashClientSecret` refuses. */
 export function verifyClientSecret(
   clientSecret: string,
   clientSecretHash: string,

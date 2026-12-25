@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { createSecretKey, randomBytes } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 
 import { describe, expect, it } from 'vitest';
 
@@ -15,7 +16,7 @@ import {
   verifyClientSecret,
 } from '../src/index.js';
 
-import { thrownBy } from './helpers.js';
+import { thrownBy, untyped } from './helpers.js';
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const pepper = randomBytes(32);
@@ -128,6 +129,48 @@ describe('verifyClientSecret', () => {
     expect(thrownBy(() => verifyClientSecret(secret, digest, randomBytes(8)))).toMatchObject({
       code: 'INVALID_ARGUMENT',
     });
+  });
+});
+
+describe('client secret pepper read from untyped configuration', () => {
+  const secret = generateClientSecret();
+  const digest = hashClientSecret(secret, pepper);
+
+  it.each([
+    ['an empty string', ''],
+    ['a string of one character', 'x'],
+    ['a string of 32 characters', 'p'.repeat(32)],
+    ['a string of 64 hexadecimal characters', 'ab'.repeat(32)],
+    ['undefined', undefined],
+    ['null', null],
+    ['an array of 32 numbers', Array.from({ length: 32 }, () => 7)],
+    ['an object with a byteLength', { byteLength: 64 }],
+    ['an ArrayBuffer of 32 bytes', new ArrayBuffer(32)],
+    ['a Uint16Array of 32 bytes', new Uint16Array(16)],
+    ['a KeyObject', createSecretKey(randomBytes(32))],
+  ])('is refused when it is %s', (_label, value) => {
+    const notAPepper: Uint8Array = untyped(value);
+
+    for (const error of [
+      thrownBy(() => hashClientSecret(secret, notAPepper)),
+      thrownBy(() => verifyClientSecret(secret, digest, notAPepper)),
+    ]) {
+      expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
+      expect((error as Error).message).toBe(
+        'Client secret pepper must be a Uint8Array of at least 32 bytes',
+      );
+    }
+  });
+
+  it('is accepted as a Uint8Array, a Buffer or a Uint8Array of another realm', () => {
+    const bytes = new Uint8Array(32).fill(7);
+    const expected = hashClientSecret(secret, bytes);
+    const fromAnotherRealm: Uint8Array = untyped(runInNewContext('new Uint8Array(32).fill(7)'));
+
+    expect(fromAnotherRealm instanceof Uint8Array).toBe(false);
+    expect(hashClientSecret(secret, Buffer.alloc(32, 7))).toBe(expected);
+    expect(hashClientSecret(secret, fromAnotherRealm)).toBe(expected);
+    expect(verifyClientSecret(secret, expected, fromAnotherRealm)).toBe(true);
   });
 });
 
