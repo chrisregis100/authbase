@@ -59,6 +59,73 @@ jobs:
       - name: Build
         run: pnpm build
 
+  database:
+    name: Database migrations and integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      # Same image and throwaway credentials as infra/docker/docker-compose.yml.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: authbase
+          POSTGRES_PASSWORD: authbase_dev_password
+          POSTGRES_DB: authbase
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username=authbase --dbname=authbase"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://authbase:authbase_dev_password@localhost:5432/authbase
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check that the migrations match the schema
+        run: |
+          pnpm db:generate
+          if [ -n "$(git status --porcelain -- packages/db/drizzle)" ]; then
+            echo "::error::packages/db/drizzle is out of date: run 'pnpm db:generate' and commit the result."
+            git status --short -- packages/db/drizzle
+            exit 1
+          fi
+
+      - name: Apply the migrations to an empty database
+        run: |
+          tables() {
+            psql "$DATABASE_URL" --no-psqlrc --tuples-only --no-align \
+              --command "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'"
+          }
+          test "$(tables)" = "0"
+          pnpm db:migrate
+          test "$(tables)" = "10"
+
+      - name: Apply the migrations again (no pending migration)
+        run: pnpm db:migrate
+
+      - name: Integration tests
+        run: pnpm test:integration
+
+      - name: Reset the database
+        run: pnpm db:reset
+
   secrets-scan:
     name: Secrets scan (gitleaks)
     runs-on: ubuntu-24.04
