@@ -6,10 +6,11 @@ import {
   users,
   type Database,
   type DatabaseExecutor,
+  type RefreshTokenRevokedReason,
   type Session,
   type User,
 } from '@authbase/db';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 
 import {
@@ -40,6 +41,13 @@ export interface CreatedSession {
 
 export function sessionTtlSec(rememberMe: boolean): number {
   return rememberMe ? SESSION_REMEMBER_TTL_SEC : SESSION_TTL_SEC;
+}
+
+export function sessionUsesRememberMe(session: Session): boolean {
+  const lifetimeSec = Math.round(
+    (session.expiresAt.getTime() - session.createdAt.getTime()) / 1000,
+  );
+  return lifetimeSec > SESSION_TTL_SEC;
 }
 
 export function deviceLabelFromUserAgent(userAgent: string | undefined): string {
@@ -168,6 +176,7 @@ export async function revokeSession(options: {
   readonly db: DatabaseExecutor;
   readonly redis: Redis;
   readonly session: Session;
+  readonly refreshRevokedReason?: RefreshTokenRevokedReason;
   readonly now?: Date;
 }): Promise<void> {
   const now = options.now ?? new Date();
@@ -177,9 +186,102 @@ export async function revokeSession(options: {
     .where(and(eq(sessions.id, options.session.id), isNull(sessions.revokedAt)));
   await options.db
     .update(refreshTokens)
-    .set({ revokedAt: now, revokedReason: 'logout' })
+    .set({ revokedAt: now, revokedReason: options.refreshRevokedReason ?? 'logout' })
     .where(and(eq(refreshTokens.sessionId, options.session.id), isNull(refreshTokens.revokedAt)));
   await options.redis.del(`session:${options.session.tokenHash}`);
+}
+
+export async function listActiveSessionsForUser(
+  db: DatabaseExecutor,
+  userId: string,
+  now: Date = new Date(),
+): Promise<Session[]> {
+  return db
+    .select()
+    .from(sessions)
+    .where(
+      and(eq(sessions.userId, userId), isNull(sessions.revokedAt), gt(sessions.expiresAt, now)),
+    );
+}
+
+export async function findActiveSessionForUser(
+  db: DatabaseExecutor,
+  userId: string,
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<Session | undefined> {
+  const rows = await db
+    .select()
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.userId, userId),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, now),
+      ),
+    )
+    .limit(1);
+  return rows[0];
+}
+
+export async function revokeUserSessions(options: {
+  readonly db: DatabaseExecutor;
+  readonly redis: Redis;
+  readonly userId: string;
+  readonly exceptSessionId?: string;
+  readonly refreshRevokedReason: RefreshTokenRevokedReason;
+  readonly now?: Date;
+}): Promise<{ revokedSessions: Session[]; revokedRefreshTokensCount: number }> {
+  const now = options.now ?? new Date();
+  const conditions = [
+    eq(sessions.userId, options.userId),
+    isNull(sessions.revokedAt),
+    gt(sessions.expiresAt, now),
+  ];
+  if (options.exceptSessionId !== undefined) {
+    conditions.push(ne(sessions.id, options.exceptSessionId));
+  }
+  const revokedSessions = await options.db
+    .update(sessions)
+    .set({ revokedAt: now })
+    .where(and(...conditions))
+    .returning();
+  if (revokedSessions.length === 0) {
+    return { revokedSessions, revokedRefreshTokensCount: 0 };
+  }
+  const revokedTokens = await options.db
+    .update(refreshTokens)
+    .set({ revokedAt: now, revokedReason: options.refreshRevokedReason })
+    .where(
+      and(
+        inArray(
+          refreshTokens.sessionId,
+          revokedSessions.map((session) => session.id),
+        ),
+        isNull(refreshTokens.revokedAt),
+      ),
+    )
+    .returning({ id: refreshTokens.id });
+  await Promise.all(
+    revokedSessions.map((session) => options.redis.del(`session:${session.tokenHash}`)),
+  );
+  return { revokedSessions, revokedRefreshTokensCount: revokedTokens.length };
+}
+
+export async function revokeAllUserRefreshTokens(options: {
+  readonly db: DatabaseExecutor;
+  readonly userId: string;
+  readonly reason: RefreshTokenRevokedReason;
+  readonly now?: Date;
+}): Promise<number> {
+  const now = options.now ?? new Date();
+  const revoked = await options.db
+    .update(refreshTokens)
+    .set({ revokedAt: now, revokedReason: options.reason })
+    .where(and(eq(refreshTokens.userId, options.userId), isNull(refreshTokens.revokedAt)))
+    .returning({ id: refreshTokens.id });
+  return revoked.length;
 }
 
 async function cacheSession(

@@ -30,3 +30,25 @@ export async function readJsonBody<Schema extends z.ZodType>(
   }
   return parsed.data;
 }
+
+export function readParams<Schema extends z.ZodType>(
+  raw: unknown,
+  schema: Schema,
+): z.infer<Schema> {
+  return parseOrThrow(raw, schema);
+}
+
+export function readQuery<Schema extends z.ZodType>(raw: unknown, schema: Schema): z.infer<Schema> {
+  return parseOrThrow(raw, schema);
+}
+
+function parseOrThrow<Schema extends z.ZodType>(raw: unknown, schema: Schema): z.infer<Schema> {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const details: ValidationErrorDetails = toValidationErrorDetails(parsed.error.issues);
+    throw new ApiRequestError(validationErrorCode(parsed.error.issues), {
+      details: details as unknown as Record<string, unknown>,
+    });
+  }
+  return parsed.data;
+}

@@ -1,4 +1,6 @@
 import {
+  ForgotPasswordRequestSchema,
+  ForgotPasswordResponseSchema,
   GetCsrfTokenResponseSchema,
   GetSessionResponseSchema,
   LoginRequestSchema,
@@ -7,6 +9,8 @@ import {
   RegisterResponseSchema,
   ResendVerificationRequestSchema,
   ResendVerificationResponseSchema,
+  ResetPasswordRequestSchema,
+  ResetPasswordResponseSchema,
   VerifyEmailRequestSchema,
   VerifyEmailResponseSchema,
 } from '@authbase/contracts';
@@ -32,6 +36,11 @@ import {
   verifyEmailToken,
 } from '../services/auth.js';
 import { issueCsrfToken, storeCsrfToken } from '../services/csrf.js';
+import {
+  FORGOT_PASSWORD_ACCEPTED_MESSAGE,
+  requestPasswordReset,
+  resetPasswordWithToken,
+} from '../services/password.js';
 import { enforceRateLimits, hashRateLimitIdentifier, RATE_LIMITS } from '../services/rate-limit.js';
 
 export function registerAuthRoutes(app: Hono<AppEnv>): void {
@@ -131,6 +140,37 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       ResendVerificationResponseSchema.parse({ message: RESEND_ACCEPTED_MESSAGE }),
       202,
     );
+  });
+
+  app.post('/api/v1/auth/forgot-password', async (c) => {
+    const body = await readJsonBody(c, ForgotPasswordRequestSchema);
+    await enforceRateLimits(c.get('redis'), [
+      {
+        key: `rl:forgot:ip:${c.get('clientIp')}`,
+        ...RATE_LIMITS.forgotIp,
+      },
+      {
+        key: `rl:forgot:email:${hashRateLimitIdentifier(body.email)}`,
+        ...RATE_LIMITS.forgotEmail,
+      },
+    ]);
+    await requestPasswordReset(authDeps(c), body.email, auditContext(c));
+    return c.json(
+      ForgotPasswordResponseSchema.parse({ message: FORGOT_PASSWORD_ACCEPTED_MESSAGE }),
+      202,
+    );
+  });
+
+  app.post('/api/v1/auth/reset-password', async (c) => {
+    const body = await readJsonBody(c, ResetPasswordRequestSchema);
+    await resetPasswordWithToken(authDeps(c), body, auditContext(c));
+    clearSessionCookie(c);
+    try {
+      await issueBoundCsrf(c, undefined);
+    } catch {
+      // The password is already reset; the client can fetch a new CSRF token.
+    }
+    return c.json(ResetPasswordResponseSchema.parse({ reset: true }), 200);
   });
 }
 
