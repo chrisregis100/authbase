@@ -160,23 +160,23 @@ workflow.
 
 ## 3. Couverture de la RFC 9700
 
-| RFC 9700                                                      | Menaces                | Position d'AuthBase                                                                                       |
-| :------------------------------------------------------------ | :--------------------- | :-------------------------------------------------------------------------------------------------------- |
-| 2.1.1, 4.5, 4.8 — PKCE, injection de code, rétrogradation     | S-04, T-04             | PKCE `S256` obligatoire pour tous les clients                                                             |
-| 2.1.2, 2.4 — Flux implicite, mot de passe du propriétaire     | E-11                   | Non implémentés                                                                                           |
-| 4.1, 4.11 — Validation de `redirect_uri`, redirection ouverte | T-05, T-10, E-02, E-03 | Comparaison exacte, aucun joker                                                                           |
-| 4.2, 4.3 — Fuite par `Referer` et par l'historique            | I-02                   | `no-referrer`, `no-store`, code à usage unique de 60 s                                                    |
-| 4.4 — Mix-up                                                  | S-07                   | `iss` dans la réponse d'autorisation                                                                      |
-| 4.6, 4.9, 4.10 — Injection, fuite et abus d'`access_token`    | S-08, S-12, S-13, E-05 | Jetons de 15 min à audience restreinte ; pas de jeton lié à l'émetteur en Phase 1, voir risques résiduels |
-| 4.7 — CSRF                                                    | T-01, T-02, T-12       | `state` côté SDK, `SEC-11` côté IdP, garde de reprise                                                     |
-| 4.12 — Redirection 307                                        | I-02                   | Redirections `302` et `303` uniquement ; aucune donnée d'identification dans une requête redirigée        |
-| 4.13 — Proxy terminant TLS                                    | S-10                   | En-têtes de transfert acceptés du seul proxy                                                              |
-| 2.2.2, 4.14 — Protection des refresh tokens                   | E-04, E-05             | Rotation et détection de réutilisation                                                                    |
-| 4.15 — Client se faisant passer pour le propriétaire          | S-05                   | `client_id` généré par AuthBase ; `sub` est toujours un UUIDv7 d'utilisateur                              |
-| 4.16 — Détournement de clic                                   | I-11                   | `X-Frame-Options: DENY`, `frame-ancestors 'none'`                                                         |
-| 4.17 — Communication dans le navigateur                       | —                      | Sans objet : aucun `postMessage`, seul `response_mode=query`                                              |
-| 2.5 — Authentification du client                              | S-05                   | Secret pour les clients confidentiels ; PKCE seul pour les clients publics                                |
-| 2.6 — Métadonnées, TLS de bout en bout                        | S-07, I-02             | Document de découverte publié ; HSTS                                                                      |
+| RFC 9700                                                      | Menaces                | Position d'AuthBase                                                                                                                                                  |
+| :------------------------------------------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2.1.1, 4.5, 4.8 — PKCE, injection de code, rétrogradation     | S-04, T-04             | PKCE `S256` obligatoire pour tous les clients                                                                                                                        |
+| 2.1.2, 2.4 — Flux implicite, mot de passe du propriétaire     | E-11                   | Non implémentés                                                                                                                                                      |
+| 4.1, 4.11 — Validation de `redirect_uri`, redirection ouverte | T-05, T-10, E-02, E-03 | Comparaison exacte, aucun joker                                                                                                                                      |
+| 4.2, 4.3 — Fuite par `Referer` et par l'historique            | I-02                   | `no-referrer`, `no-store`, code à usage unique de 60 s                                                                                                               |
+| 4.4 — Mix-up                                                  | S-07                   | `iss` dans la réponse d'autorisation                                                                                                                                 |
+| 4.6, 4.9, 4.10 — Injection, fuite et abus d'`access_token`    | S-08, S-12, S-13, E-05 | Jetons de 15 min à audience restreinte ; pas de jeton lié à l'émetteur en Phase 1, voir risques résiduels                                                            |
+| 4.7 — CSRF                                                    | T-01, T-02, T-12       | `state` côté SDK, `SEC-11` côté IdP, garde de reprise                                                                                                                |
+| 4.12 — Redirection 307                                        | I-02                   | Redirections `302` et `303` uniquement ; aucune donnée d'identification dans une requête redirigée                                                                   |
+| 4.13 — Proxy terminant TLS                                    | S-10                   | En-têtes de transfert acceptés du seul proxy                                                                                                                         |
+| 2.2.2, 4.14 — Protection des refresh tokens                   | E-04, E-05             | Rotation et détection de réutilisation                                                                                                                               |
+| 4.15 — Client se faisant passer pour le propriétaire          | S-05                   | `client_id` généré par AuthBase ; `sub` est toujours un UUIDv7 d'utilisateur                                                                                         |
+| 4.16 — Détournement de clic                                   | I-11                   | `X-Frame-Options: DENY`, `frame-ancestors 'none'`                                                                                                                    |
+| 4.17 — Communication dans le navigateur                       | —                      | Aucun `postMessage` : `web_message` est refusé (`unsupported_response_mode`). Le moteur accepte `query` et `fragment` pour le flux `code` (ADR-0004, points ouverts) |
+| 2.5 — Authentification du client                              | S-05                   | Secret pour les clients confidentiels ; PKCE seul pour les clients publics                                                                                           |
+| 2.6 — Métadonnées, TLS de bout en bout                        | S-07, I-02             | Document de découverte publié ; HSTS                                                                                                                                 |
 
 ## 4. Couverture des exigences `SEC-*`
 
