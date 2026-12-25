@@ -9,6 +9,7 @@ import type { AppEnv } from '../context.js';
 import { ApiRequestError } from '../http/api-error.js';
 import { consumeRateLimit, rateLimitHeaders } from '../services/rate-limit.js';
 import { writeAuditLog } from '../services/audit.js';
+import { oidcCookieNames } from './cookies.js';
 import { buildDiscoveryDocument } from './discovery.js';
 import {
   authorizationErrorRedirect,
@@ -18,6 +19,7 @@ import {
   resumeUidFromPath,
 } from './guards.js';
 import { loadPublishedSigningKeys, toPublicJwksDocument } from './jwks.js';
+import { applyOauthSecurityHeaders, holdServerResponse } from './oauth-response.js';
 import { getProviderRuntime } from './provider.js';
 import { applyTrustedForwardedHeaders } from './proxy.js';
 import {
@@ -138,16 +140,27 @@ async function delegateToProvider(
 
   const incoming =
     rewrite === undefined ? bindings.incoming : rewriteProviderRequest(bindings.incoming, rewrite);
-  await invokeProvider(runtime.provider.callback(), incoming, bindings.outgoing);
-  await stripUnknownSessionCookies({
-    outgoing: bindings.outgoing,
-    cookieSecure: c.get('env').cookieSecure,
-    db: c.get('db'),
-    redis: c.get('redis'),
+  const held = holdServerResponse(bindings.outgoing);
+  await invokeProvider(runtime.provider.callback(), incoming, bindings.outgoing, held.finished);
+  try {
+    await stripUnknownSessionCookies({
+      outgoing: bindings.outgoing,
+      cookieSecure: c.get('env').cookieSecure,
+      db: c.get('db'),
+      redis: c.get('redis'),
+    });
+  } catch (caught) {
+    c.get('logger').warn({ err: caught }, 'session cookie strip failed');
+    dropSessionCookies(bindings.outgoing, c.get('env').cookieSecure);
+  }
+  applyOauthSecurityHeaders(bindings.outgoing, {
+    isProduction: c.get('env').nodeEnv === 'production',
+    requestProto: c.get('requestProto'),
   });
   if (c.req.path.startsWith('/oauth/authorize')) {
     await auditAuthorizeOutcome(c, bindings.outgoing);
   }
+  await held.flush();
   return RESPONSE_ALREADY_SENT;
 }
 
@@ -212,22 +225,27 @@ function invokeProvider(
   callback: (req: IncomingMessage, res: HttpBindings['outgoing']) => unknown,
   incoming: IncomingMessage,
   outgoing: HttpBindings['outgoing'],
+  finished: Promise<void>,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const onFinish = (): void => {
-      cleanup();
-      resolve();
-    };
     const onError = (error: Error): void => {
       cleanup();
       reject(error);
     };
     const cleanup = (): void => {
-      outgoing.off('finish', onFinish);
       outgoing.off('error', onError);
     };
-    outgoing.once('finish', onFinish);
     outgoing.once('error', onError);
+    void finished.then(
+      () => {
+        cleanup();
+        resolve();
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error instanceof Error ? error : new Error('provider response failed'));
+      },
+    );
     try {
       void Promise.resolve(callback(incoming, outgoing)).catch((error: unknown) => {
         cleanup();
@@ -238,6 +256,21 @@ function invokeProvider(
       reject(error instanceof Error ? error : new Error('provider callback failed'));
     }
   });
+}
+
+function dropSessionCookies(outgoing: HttpBindings['outgoing'], cookieSecure: boolean): void {
+  const header = outgoing.getHeader('set-cookie');
+  if (header === undefined) {
+    return;
+  }
+  const cookies = Array.isArray(header) ? header : [String(header)];
+  const sessionName = oidcCookieNames(cookieSecure).session;
+  const kept = cookies.filter((cookie) => !cookie.startsWith(`${sessionName}=`));
+  if (kept.length === 0) {
+    outgoing.removeHeader('set-cookie');
+    return;
+  }
+  outgoing.setHeader('set-cookie', kept);
 }
 
 function redirectErrorPage(c: Context<AppEnv>, error: string): Response {

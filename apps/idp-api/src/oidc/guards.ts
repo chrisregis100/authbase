@@ -22,7 +22,7 @@ export type AuthorizeGuardResult =
     }
   | {
       readonly kind: 'redirect';
-      readonly error: 'invalid_scope' | 'unsupported_response_mode';
+      readonly error: 'invalid_request' | 'invalid_scope' | 'unsupported_response_mode';
       readonly redirectUri: string;
       readonly state: string | undefined;
     };
@@ -125,7 +125,16 @@ export function evaluateAuthorizeGuards(input: {
     };
   }
 
-  const scopes = parseScopeParameter(input.params.get('scope') ?? '');
+  const scopeValues = input.params.getAll('scope');
+  if (scopeValues.length !== 1) {
+    return {
+      kind: 'redirect',
+      error: 'invalid_request',
+      redirectUri,
+      state: singleOptional(input.params, 'state'),
+    };
+  }
+  const scopes = parseScopeParameter(scopeValues[0] ?? '');
   if (!scopes.includes(REQUIRED_SCOPE)) {
     return {
       kind: 'redirect',

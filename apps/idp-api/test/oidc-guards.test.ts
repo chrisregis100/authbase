@@ -56,6 +56,17 @@ describe('A31 authorize guards', () => {
     expect(result).toMatchObject({ kind: 'redirect', error: 'invalid_scope' });
   });
 
+  it('rejects a duplicated scope parameter before the engine', () => {
+    const params = authorizeParams();
+    params.append('scope', 'profile');
+    const result = evaluateAuthorizeGuards({
+      params,
+      client,
+      env,
+    });
+    expect(result).toMatchObject({ kind: 'redirect', error: 'invalid_request' });
+  });
+
   it('rejects response_mode=fragment as unsupported_response_mode', () => {
     const result = evaluateAuthorizeGuards({
       params: authorizeParams({ response_mode: 'fragment' }),

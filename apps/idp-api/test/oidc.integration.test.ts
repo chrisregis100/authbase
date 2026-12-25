@@ -8,7 +8,8 @@ import {
   hashOpaqueToken,
   signingKeyAad,
 } from '@authbase/crypto';
-import { newId, oauthClients, signingKeys } from '@authbase/db';
+import { newId, oauthClients, sessions, signingKeys, users } from '@authbase/db';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { OidcAdapter } from '../src/oidc/adapter.js';
@@ -144,7 +145,22 @@ describe.skipIf(!infraAvailable)('OIDC authorize engine', () => {
     expect(interaction).toBeDefined();
     expect(interaction).toMatch(/Path=\//i);
     expect(cookies.some((cookie) => cookie.startsWith('__Host-authbase_sid='))).toBe(false);
+    expect(response.headers.get('x-frame-options')).toBe('DENY');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(response.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; frame-ancestors 'none'",
+    );
+    expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await interactionKeys(harness)).not.toEqual([]);
+  });
+
+  it('rejects a duplicated scope parameter without creating an interaction', async () => {
+    const params = authorizeQuery();
+    params.append('scope', 'profile');
+    const response = await authorize(origin, params);
+    expect(locationError(response)).toBe('invalid_request');
+    expect(await interactionKeys(harness)).toEqual([]);
   });
 
   it('creates an interaction for a valid POST authorize request', async () => {
@@ -214,6 +230,62 @@ describe.skipIf(!infraAvailable)('OIDC authorize engine', () => {
     const found = await adapter.find(code);
     expect(found?.jti).toBe(code);
     expect(harness.logs.join('\n')).not.toContain(code);
+  });
+
+  it('lets only one concurrent consume succeed for an authorization code', async () => {
+    const adapter = new OidcAdapter('AuthorizationCode', {
+      db: harness.database.db,
+      redis: harness.redis,
+      clientSecretPepper: harness.env.clientSecretPepper,
+    });
+    const code = 'concurrent-authorization-code-value-0123456789';
+    await adapter.upsert(code, { kind: 'AuthorizationCode', jti: code, scope: 'openid' }, 60);
+    const results = await Promise.allSettled([adapter.consume(code), adapter.consume(code)]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    const found = await adapter.find(code);
+    expect(found?.consumed).toEqual(expect.any(Number));
+  });
+
+  it('does not restore a revoked or expired session by uid', async () => {
+    const userId = newId();
+    const sessionId = newId();
+    await harness.database.db.insert(users).values({
+      id: userId,
+      email: `oidc-session-${userId}@example.com`,
+      passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g',
+      name: 'OIDC Session',
+      status: 'active',
+    });
+    await harness.database.db.insert(sessions).values({
+      id: sessionId,
+      userId,
+      tokenHash: hashOpaqueToken(`session-token-${sessionId}`),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const adapter = new OidcAdapter('Session', {
+      db: harness.database.db,
+      redis: harness.redis,
+      clientSecretPepper: harness.env.clientSecretPepper,
+    });
+    await adapter.upsert(
+      `session-token-${sessionId}`,
+      { kind: 'Session', uid: sessionId, accountId: userId },
+      60,
+    );
+    expect(await adapter.findByUid(sessionId)).toMatchObject({ uid: sessionId, accountId: userId });
+
+    await harness.database.db
+      .update(sessions)
+      .set({ revokedAt: new Date() })
+      .where(eq(sessions.id, sessionId));
+    expect(await adapter.findByUid(sessionId)).toBeUndefined();
+
+    await harness.database.db
+      .update(sessions)
+      .set({ revokedAt: null, expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(sessions.id, sessionId));
+    expect(await adapter.findByUid(sessionId)).toBeUndefined();
   });
 
   it('does not let an untrusted peer forge forwarded issuer headers', async () => {
@@ -339,7 +411,9 @@ async function resetOidcTables(harness: AuthHarness): Promise<void> {
       refresh_tokens,
       consents,
       oauth_clients,
-      signing_keys
+      signing_keys,
+      sessions,
+      users
     RESTART IDENTITY CASCADE
   `);
 }

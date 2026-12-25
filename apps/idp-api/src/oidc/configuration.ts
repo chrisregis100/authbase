@@ -28,7 +28,9 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
     }),
     clients: [],
     jwks: {
-      keys: input.keys.map((key) => ({ ...key.privateJwk })),
+      keys: input.keys
+        .filter((key) => key.status === 'active')
+        .map((key) => ({ ...key.privateJwk })),
     },
     cookies: {
       keys: [...input.env.cookieSigningSecrets],

@@ -9,7 +9,7 @@ import {
   users,
   type Database,
 } from '@authbase/db';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Adapter, AdapterPayload } from 'oidc-provider';
 
@@ -78,11 +78,11 @@ export class OidcAdapter implements Adapter {
   }
 
   async findByUid(uid: string): Promise<AdapterPayload | undefined> {
+    if (this.#name === 'Session') {
+      return this.#findSessionByUid(uid);
+    }
     const storageId = await this.#deps.redis.get(this.#uidKey(uid));
     if (storageId === null) {
-      if (this.#name === 'Session') {
-        return this.#findSessionByUid(uid);
-      }
       return undefined;
     }
     const payload = await this.#readPayload(storageId, undefined);
@@ -94,17 +94,29 @@ export class OidcAdapter implements Adapter {
 
   async consume(id: string): Promise<void> {
     const storageId = this.#storageId(id);
-    const raw = await this.#deps.redis.get(this.#modelKey(storageId));
+    const modelKey = this.#modelKey(storageId);
+    const raw = await this.#deps.redis.get(modelKey);
     if (raw === null) {
       return;
     }
+    const ttl = await this.#deps.redis.ttl(modelKey);
+    const lockTtl = ttl > 0 ? ttl : 60;
+    const acquired = await this.#deps.redis.set(
+      this.#consumeKey(storageId),
+      '1',
+      'EX',
+      lockTtl,
+      'NX',
+    );
+    if (acquired !== 'OK') {
+      throw new Error('token already consumed');
+    }
     const payload = parsePayload(raw);
     payload.consumed = Math.floor(Date.now() / 1000);
-    const ttl = await this.#deps.redis.ttl(this.#modelKey(storageId));
     if (ttl > 0) {
-      await this.#deps.redis.set(this.#modelKey(storageId), JSON.stringify(payload), 'EX', ttl);
+      await this.#deps.redis.set(modelKey, JSON.stringify(payload), 'EX', ttl);
     } else {
-      await this.#deps.redis.set(this.#modelKey(storageId), JSON.stringify(payload));
+      await this.#deps.redis.set(modelKey, JSON.stringify(payload));
     }
     if (this.#name === 'AuthorizationCode') {
       await this.#deps.db
@@ -161,6 +173,10 @@ export class OidcAdapter implements Adapter {
 
   #grantKey(grantId: string): string {
     return `oidc:grant:${grantId}`;
+  }
+
+  #consumeKey(storageId: string): string {
+    return `oidc:consumed:${this.#name}:${storageId}`;
   }
 
   async #setIndex(key: string, storageId: string, ttl: number | undefined): Promise<void> {
@@ -260,18 +276,31 @@ export class OidcAdapter implements Adapter {
       .select({ session: sessions, user: users })
       .from(sessions)
       .innerJoin(users, eq(sessions.userId, users.id))
-      .where(and(eq(sessions.id, uid), isNull(sessions.revokedAt)))
+      .where(
+        and(eq(sessions.id, uid), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date())),
+      )
       .limit(1);
     const row = rows[0];
     if (row === undefined || row.user.status !== 'active') {
       return undefined;
     }
+    const storageId = await this.#deps.redis.get(this.#uidKey(uid));
+    const stored = storageId === null ? undefined : await this.#readPayload(storageId, undefined);
+    const now = Math.floor(Date.now() / 1000);
+    const remaining = Math.max(
+      1,
+      Math.floor((row.session.expiresAt.getTime() - Date.now()) / 1000),
+    );
     return {
+      ...stored,
       kind: 'Session',
       uid: row.session.id,
       accountId: row.user.id,
       loginTs: Math.floor(row.session.authTime.getTime() / 1000),
       amr: row.session.amr,
+      acr: row.session.amr.includes('otp') ? 'urn:authbase:loa:2' : 'urn:authbase:loa:1',
+      iat: stored?.iat ?? now,
+      exp: stored?.exp ?? now + remaining,
     };
   }
 
