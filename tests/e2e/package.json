@@ -1,0 +1,23 @@
+{
+  "name": "@authbase/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Playwright E2E gates for the AuthBase Phase 1 dual demo-app SSO flow",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@authbase/config": "workspace:*",
+    "@playwright/test": "^1.57.0",
+    "@types/node": "catalog:",
+    "ioredis": "^6.2.0",
+    "eslint": "catalog:",
+    "typescript": "catalog:"
+  }
+}

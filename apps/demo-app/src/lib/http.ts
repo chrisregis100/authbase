@@ -4,7 +4,8 @@ export function isCrossSiteRequest(request: Request): boolean {
     return true;
   }
   const origin = request.headers.get('origin');
-  if (origin === null || origin === '') {
+  // Chromium sends `Origin: null` on form POST when Referrer-Policy is no-referrer.
+  if (origin === null || origin === '' || origin === 'null') {
     return false;
   }
   try {
