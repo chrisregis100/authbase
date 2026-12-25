@@ -9,6 +9,8 @@ export default mergeConfig(
     test: {
       environment: 'jsdom',
       setupFiles: ['./test/setup.ts'],
+      // Keep jsdom workers from starving other packages' tests on the shared CI runner.
+      fileParallelism: false,
     },
   }),
 );
