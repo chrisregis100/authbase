@@ -19,6 +19,18 @@ pnpm dev:infra:reset  # stop and delete volumes (database, Caddy CA)
 
 All ports are published on `127.0.0.1` only.
 
+## Database schema
+
+The schema lives in `packages/db`. These commands target `DATABASE_URL`, or the PostgreSQL service
+above when it is not set:
+
+```sh
+pnpm db:migrate        # apply the pending migrations
+pnpm db:reset          # drop everything, then apply all migrations (refused in production)
+pnpm db:generate       # write a new migration after a change in packages/db/src/schema
+pnpm test:integration  # integration tests, in a throwaway database on the same server
+```
+
 ## Single origin
 
 Caddy serves `apps/idp-api` and `apps/web` from one origin so the IdP can set strict `__Host-`
