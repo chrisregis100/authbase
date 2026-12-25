@@ -173,8 +173,8 @@ async function ensureClient(
     name: string;
     isFirstParty: boolean;
     requireConsent: boolean;
-    redirectUri: string;
-    postLogoutRedirectUri: string;
+    redirectUris: readonly string[];
+    postLogoutRedirectUris: readonly string[];
     createdBy: string;
   },
   pepper: Uint8Array,
@@ -196,8 +196,8 @@ async function ensureClient(
     isFirstParty: values.isFirstParty,
     requireConsent: values.requireConsent,
     requirePkce: true,
-    redirectUris: [values.redirectUri],
-    postLogoutRedirectUris: [values.postLogoutRedirectUri],
+    redirectUris: [...values.redirectUris],
+    postLogoutRedirectUris: [...values.postLogoutRedirectUris],
     allowedScopes: ['openid', 'profile', 'email', 'offline_access'],
     grantTypes: ['authorization_code', 'refresh_token'],
     status: 'active',
@@ -239,8 +239,11 @@ export async function seedDevelopmentData(
         name: 'Demo App 1',
         isFirstParty: false,
         requireConsent: true,
-        redirectUri: 'http://localhost:3001/api/auth/callback',
-        postLogoutRedirectUri: 'http://localhost:3001',
+        redirectUris: [
+          'http://localhost:3001/api/auth/callback',
+          'http://127.0.0.1:3001/api/auth/callback',
+        ],
+        postLogoutRedirectUris: ['http://localhost:3001', 'http://127.0.0.1:3001'],
         createdBy: adminId,
       },
       secrets.clientSecretPepper,
@@ -253,8 +256,11 @@ export async function seedDevelopmentData(
         name: 'Demo App 2',
         isFirstParty: true,
         requireConsent: false,
-        redirectUri: 'http://localhost:3002/api/auth/callback',
-        postLogoutRedirectUri: 'http://localhost:3002',
+        redirectUris: [
+          'http://localhost:3002/api/auth/callback',
+          'http://127.0.0.1:3002/api/auth/callback',
+        ],
+        postLogoutRedirectUris: ['http://localhost:3002', 'http://127.0.0.1:3002'],
         createdBy: adminId,
       },
       secrets.clientSecretPepper,

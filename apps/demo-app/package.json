@@ -1,0 +1,39 @@
+{
+  "name": "@authbase/demo-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AuthBase relying-party demo: third-party :3001 and first-party :3002 via @authbase/sdk",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "next build",
+    "dev": "tsx src/server/index.ts",
+    "dev:demo-app-1": "PORT=3001 NEXT_DIST_DIR=.next-3001 tsx src/server/index.ts",
+    "dev:demo-app-2": "PORT=3002 NEXT_DIST_DIR=.next-3002 tsx src/server/index.ts",
+    "start": "NODE_ENV=production tsx src/server/index.ts",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@authbase/sdk": "workspace:*",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.21.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@authbase/config": "workspace:*",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "catalog:",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "eslint": "catalog:",
+    "tailwindcss": "^4.3.5",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
