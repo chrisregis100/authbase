@@ -3,7 +3,7 @@
 Single source of truth for the internal API of AuthBase SSO (`/healthz`, `/readyz`, `/api/v1/*`):
 Zod request and response schemas, inferred TypeScript types, canonical error codes, cursor
 pagination, the `audit_logs` event catalogue, scopes and OIDC claims, and the shared validation
-rules. It implements version `1.1.0` of the specification, Phase 1 endpoints only.
+rules. It implements version `1.2.0` of the specification, Phase 1 endpoints only.
 
 ## Entry points
 
@@ -256,7 +256,9 @@ A JWK thumbprint has the length and the alphabet of an opaque token, and nothing
 apart. It is recorded where the schema says the value is a public identifier (`kid`), and redacted
 in a free text: a revocation `reason` that quotes a thumbprint is accepted by
 `RevokeSigningKeyRequestSchema` and recorded with `[REDACTED]` in its place, next to the `kid` of
-the same event. `client_id` is a column of `audit_logs`, not a `metadata` property.
+the same event. `client_id` is a column of `audit_logs`, not a `metadata` property: the server
+writes there the public `client_id` of a client that is registered when the event occurs, and
+`NULL` when the `client_id` it received designates none (specification, section 5.2).
 
 Properties whose value is chosen outside AuthBase accept any string and bound what they record:
 
@@ -299,48 +301,70 @@ What the server must do:
 Version `1.1.0` settles the five gaps between the specification and `node-oidc-provider` that
 ADR-0001 listed as E1 to E5 (specification, section 10.5). In these contracts:
 
-| Gap | Decision                                                                                           | In the contracts                                                                                                                                      |
-| --- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E1  | `/oauth/userinfo` is a Hono route of AuthBase that verifies the JWT itself (section 3.1)           | The route validates the claims with `AccessTokenClaimsSchema`, whose `aud` is a single string (ADR-0004, E6), and answers with `UserInfoClaimsSchema` |
-| E2  | The `jti` of the `access_token` is the opaque identifier of the engine, not a UUIDv7 (section 3.2) | `AccessTokenClaimsSchema.jti` is a non-empty string                                                                                                   |
-| E3  | Resume cookie `__Secure-authbase_resume`, `Path=/oauth/authorize/<uid>` (section 3.4, `SEC-06`)    | `COOKIE_NAMES.secure.resume` and `COOKIE_NAMES.insecure.resume`; no `/api/v1` endpoint reads it, so the OpenAPI document does not declare it          |
-| E4  | One interaction at a time per browser; the replaced one gets `404 INTERACTION_NOT_FOUND` (3.4)     | Already declared on every interaction endpoint; the web application must offer to start again from the client                                         |
-| E5  | Refresh token expiry is `min(first issuance + 30 days, now + 14 days)` at each rotation (3.2)      | Nothing: no contract carries a refresh token lifetime                                                                                                 |
+| Gap | Decision                                                                                           | In the contracts                                                                                                                                                         |
+| --- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| E1  | `/oauth/userinfo` is a Hono route of AuthBase that verifies the JWT itself (section 3.1)           | The route validates the claims with `AccessTokenClaimsSchema`, whose `aud` is a single string (ADR-0004, E6), and answers with `UserInfoClaimsSchema`                    |
+| E2  | The `jti` of the `access_token` is the opaque identifier of the engine, not a UUIDv7 (section 3.2) | `AccessTokenClaimsSchema.jti` is a non-empty string                                                                                                                      |
+| E3  | Resume cookie `__Secure-authbase_resume`, `Path=/oauth/authorize/<uid>` (section 3.4, `SEC-06`)    | `COOKIE_NAMES.secure.resume` and `COOKIE_NAMES.insecure.resume`; no `/api/v1` endpoint reads it, so the OpenAPI document does not declare it                             |
+| E4  | One interaction at a time per browser; the replaced one gets `404 INTERACTION_NOT_FOUND` (3.4)     | Already declared on every interaction endpoint; the web application shows the screen of an interrupted request, the same as for `410 INTERACTION_EXPIRED` (ADR-0004, E7) |
+| E5  | Refresh token expiry is `min(first issuance + 30 days, now + 14 days)` at each rotation (3.2)      | Nothing: no contract carries a refresh token lifetime                                                                                                                    |
 
 `/oauth/userinfo` is not an `/api/v1` endpoint: it answers with OAuth bearer errors
 (`WWW-Authenticate`), not with `ApiError`, and stays out of `endpoints` and of `openapi.json`.
+
+## Decisions of specification 1.2.0
+
+Version `1.2.0` applies the amendments A1 to A22 of the security review of Phase 0 (ADR-0003, A1
+to A12; ADR-0004, A13 to A22 and decisions E6 to E10; specification, section 10.5). In these
+contracts:
+
+| Amendment          | Decision                                                                                                                                                                          | In the contracts                                                                                                                                                                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A1                 | The password is normalized to NFKC before every control and before the hash; a lone surrogate is a `400 VALIDATION_ERROR` (`FR-AUTH-02`)                                          | `checkPasswordPolicy`, `passwordLength` and `compromisedPasswordKey` judge the NFKC form; `PasswordInputSchema` refuses a malformed string                                                  |
+| A3                 | `timestamptz(3)`: the millisecond is the precision of the timestamps and of the sort key of cursors (5.1)                                                                         | Nothing: `TimestampSchema` is the output of `Date.prototype.toISOString()`, and a cursor `sortKey` built from it loses nothing                                                              |
+| A5                 | `CHECK` constraints on the arrays of `oauth_clients` (5.2)                                                                                                                        | Nothing: the request schemas already refuse an empty `redirectUris`, `allowedScopes` without `openid`, a grant type other than `authorization_code` and `refresh_token`, and a `null` entry |
+| A6                 | Nine values of `refresh_tokens.revoked_reason` (5.2)                                                                                                                              | Nothing: no contract carries the revocation reason of a refresh token                                                                                                                       |
+| A8                 | `audit_logs.client_id` is the public `client_id`, without foreign key (5.2)                                                                                                       | Nothing: `AuditLogEntrySchema.clientId` and the `clientId` filter already were the public `client_id`, nullable                                                                             |
+| A13, A21 (E7)      | One screen for `410 INTERACTION_EXPIRED` and `404 INTERACTION_NOT_FOUND` (`FR-OIDC-02`, 7.2)                                                                                      | Nothing: both codes are declared on every interaction endpoint                                                                                                                              |
+| A14, A15 (E8)      | `/oauth/authorize` answers the codes of the OIDC engine, not rewritten; a `disabled` client answers `invalid_client` on the `/error` page, like an unknown one (`FR-ADM-04`, 3.1) | `AUTHORIZE_ERRORS` holds the fifteen codes; `unauthorized_client` left it                                                                                                                   |
+| A16, A17, A22 (E6) | The `aud` of the `access_token` is one string equal to `userinfo_endpoint`; a verifier also checks `client_id` (3.1, 3.2, 8.1)                                                    | `AccessTokenClaimsSchema.aud` is a non-empty string, no longer a string or a list; `client_id` is required                                                                                  |
+| A18, A20 (E10)     | Before the engine resumes `/oauth/authorize/<uid>`, the interaction cookie and every occurrence of the resume cookie must equal `<uid>` (3.4, `SEC-06`)                           | Nothing: the guard reads `COOKIE_NAMES.*.interaction` and `COOKIE_NAMES.*.resume`                                                                                                           |
+| A19 (E9)           | `oidc.authorize_denied.error` is the code of the response sent, or `other` (4.4)                                                                                                  | Closed list `AUTHORIZE_DENIED_ERRORS`; any string is accepted and one outside `AUTHORIZE_ERRORS` is recorded `other` (`AUTHORIZE_ERROR_OTHER`)                                              |
+
+A2, A4, A7 and A9 to A12 concern `@authbase/crypto`, `packages/db` and the server: no contract
+carries an RSA parameter, a hash, an encrypted envelope or an error of the database driver.
 
 ## Decisions on points the specification leaves open
 
 Names, codes and statuses come from the specification unchanged. Where it is silent or inconsistent,
 the choice below applies until the specification is amended.
 
-| #   | Point                                                                                               | Choice                                                                                                                                             |
-| :-- | :-------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `client_id` is `ab_cli_<24>` (`FR-ADM-02`) but the seed uses `demo-app-1`                           | `ClientIdSchema` only constrains the alphabet and length; `GENERATED_CLIENT_ID_PATTERN` describes generated ids                                    |
-| 2   | `clientId` of audit entries and filters: internal UUID in the table, public id elsewhere in the API | Public `client_id` everywhere in the API                                                                                                           |
-| 3   | `GET /interactions/:uid`: section 4.1 omits `params`, section 3.4 has it                            | `params` included; `params.prompt` and `params.loginHint` optional                                                                                 |
-| 4   | `POST /auth/logout` is `Session + CSRF` in 4.1 but idempotent `204` in `FR-AUTH-09`                 | CSRF only, no `UNAUTHORIZED`                                                                                                                       |
-| 5   | Body of `/readyz` when it answers `503`                                                             | `{ status: "not_ready", checks }`, each check `ok` or `error`                                                                                      |
-| 6   | Shape of `user` in the login response, of `client`, and of an audit log item                        | `user` as in `/auth/session`; `client` and audit items from the table columns, camelCase, without any secret                                       |
-| 7   | Format of timestamps in responses                                                                   | ISO-8601 UTC strings                                                                                                                               |
-| 8   | `details` of errors                                                                                 | Optional, except: `fieldErrors` (+ `formErrors`) for validation errors, `violations` for the password policy, `retryAfterSec` for a locked account |
-| 9   | "12 to 128 characters"                                                                              | Unicode code points of the NFKC form, the one `@authbase/crypto` hashes; the local-part rule ignores local parts shorter than 3 characters         |
-| 10  | `FR-AUTH-08` requires a new password "distinct from the old one" without an error code              | Violation `same_as_current` of `422 PASSWORD_POLICY_VIOLATION`                                                                                     |
-| 11  | Maximum length of an email                                                                          | 254 characters                                                                                                                                     |
-| 12  | Cursor "signed/structured"                                                                          | Unsigned base64url JSON `{ id, sortKey }`, validated by Zod: it carries no authority                                                               |
-| 13  | `requirePkce` is validated by `FR-ADM-02` but absent from the payload of 4.1                        | Not an input; always `true` in responses                                                                                                           |
-| 14  | "Editable fields" of `PATCH /admin/clients/:id`                                                     | Every creation field except `clientType`; `clientId` is immutable too                                                                              |
-| 15  | `KEY_ROTATION_CONFLICT` mentions an emergency flag the payload lacks; no code for an unknown `kid`  | No flag; an unknown `kid` answers `KEY_ROTATION_CONFLICT`                                                                                          |
-| 16  | `CLIENT_DISABLED` is tied to no `/api/v1` endpoint                                                  | Declared on the interaction endpoints                                                                                                              |
-| 17  | `FR-AUTH-07` lists `429` for `reset-password`; section 6.3 has no bucket for it                     | `RATE_LIMITED` declared; the threshold is to be specified                                                                                          |
-| 18  | Untyped audit fields (`reason`, `changedFields`, `scope`)                                           | Closed lists, see `src/audit.ts`; the `reason` of a JWKS event is a free text                                                                      |
-| 19  | Description text of a requested scope                                                               | `requestedScopes[].description` is a free string the server fills                                                                                  |
-| 20  | `amr` and `acr` in the `id_token`: always (3.3) or conditional (3.2)                                | Optional                                                                                                                                           |
-| 21  | `requestId`                                                                                         | Non-empty string; a UUIDv7 when AuthBase generates it                                                                                              |
-| 22  | Bounds the specification does not give                                                              | Description 500, search 100, revocation reason 500, URI 2048; `grantTypes` always contains `authorization_code`; URIs with credentials are refused |
-| 23  | `gracePeriodHours`                                                                                  | `0` only in Phase 1 (`ROTATE_SECRET_MAX_GRACE_PERIOD_HOURS`)                                                                                       |
-| 24  | Request with a content type other than JSON                                                         | No canonical code exists; `400 VALIDATION_ERROR` is recommended                                                                                    |
+| #   | Point                                                                                              | Choice                                                                                                                                             |
+| :-- | :------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `client_id` is `ab_cli_<24>` (`FR-ADM-02`) but the seed uses `demo-app-1`                          | `ClientIdSchema` only constrains the alphabet and length; `GENERATED_CLIENT_ID_PATTERN` describes generated ids                                    |
+| 2   | `clientId` of audit entries and filters                                                            | Public `client_id` everywhere in the API. Settled by specification 1.2.0: the `audit_logs.client_id` column stores it (section 5.2)                |
+| 3   | `GET /interactions/:uid`: section 4.1 omits `params`, section 3.4 has it                           | `params` included; `params.prompt` and `params.loginHint` optional                                                                                 |
+| 4   | `POST /auth/logout` is `Session + CSRF` in 4.1 but idempotent `204` in `FR-AUTH-09`                | CSRF only, no `UNAUTHORIZED`                                                                                                                       |
+| 5   | Body of `/readyz` when it answers `503`                                                            | `{ status: "not_ready", checks }`, each check `ok` or `error`                                                                                      |
+| 6   | Shape of `user` in the login response, of `client`, and of an audit log item                       | `user` as in `/auth/session`; `client` and audit items from the table columns, camelCase, without any secret                                       |
+| 7   | Format of timestamps in responses                                                                  | ISO-8601 UTC strings                                                                                                                               |
+| 8   | `details` of errors                                                                                | Optional, except: `fieldErrors` (+ `formErrors`) for validation errors, `violations` for the password policy, `retryAfterSec` for a locked account |
+| 9   | `FR-AUTH-02` forbids the local part of the email, whatever its length                              | The rule ignores local parts shorter than 3 characters. The length, in code points of the NFKC form, is settled by specification 1.2.0             |
+| 10  | `FR-AUTH-08` requires a new password "distinct from the old one" without an error code             | Violation `same_as_current` of `422 PASSWORD_POLICY_VIOLATION`                                                                                     |
+| 11  | Maximum length of an email                                                                         | 254 characters                                                                                                                                     |
+| 12  | Cursor "signed/structured"                                                                         | Unsigned base64url JSON `{ id, sortKey }`, validated by Zod: it carries no authority                                                               |
+| 13  | `requirePkce` is validated by `FR-ADM-02` but absent from the payload of 4.1                       | Not an input; always `true` in responses                                                                                                           |
+| 14  | "Editable fields" of `PATCH /admin/clients/:id`                                                    | Every creation field except `clientType`; `clientId` is immutable too                                                                              |
+| 15  | `KEY_ROTATION_CONFLICT` mentions an emergency flag the payload lacks; no code for an unknown `kid` | No flag; an unknown `kid` answers `KEY_ROTATION_CONFLICT`                                                                                          |
+| 16  | `CLIENT_DISABLED` is tied to no `/api/v1` endpoint                                                 | Declared on the interaction endpoints, for a client disabled during an interaction; `/oauth/authorize` answers `invalid_client` (`FR-ADM-04`)      |
+| 17  | `FR-AUTH-07` lists `429` for `reset-password`; section 6.3 has no bucket for it                    | `RATE_LIMITED` declared; the threshold is to be specified                                                                                          |
+| 18  | Untyped audit fields (`reason`, `changedFields`, `scope`)                                          | Closed lists, see `src/audit.ts`; the `reason` of a JWKS event is a free text                                                                      |
+| 19  | Description text of a requested scope                                                              | `requestedScopes[].description` is a free string the server fills                                                                                  |
+| 20  | `amr` and `acr` in the `id_token`: always (3.3) or conditional (3.2)                               | Optional                                                                                                                                           |
+| 21  | `requestId`                                                                                        | Non-empty string; a UUIDv7 when AuthBase generates it                                                                                              |
+| 22  | Bounds the specification does not give                                                             | Description 500, search 100, revocation reason 500, URI 2048; `grantTypes` always contains `authorization_code`; URIs with credentials are refused |
+| 23  | `gracePeriodHours`                                                                                 | `0` only in Phase 1 (`ROTATE_SECRET_MAX_GRACE_PERIOD_HOURS`)                                                                                       |
+| 24  | Request with a content type other than JSON                                                        | No canonical code exists; `400 VALIDATION_ERROR` is recommended                                                                                    |
 
 ## Tests
 
@@ -348,6 +372,7 @@ the choice below applies until the specification is amended.
 on every request schema at every depth, the bounds of the password policy and the fact that it
 judges the NFKC form that is hashed, the refusal of a malformed password, the redirect URI
 rejection cases and exact matching, the redaction of secrets in audit metadata in each writing that
-keeps them usable, the fact that no caller-chosen value can fail an audit event, the error table,
-the endpoint inventory against section 4.1, the OpenAPI document, and the absence of any Node.js
-dependency in the root entry.
+keeps them usable, the fact that no caller-chosen value can fail an audit event, the fifteen error
+codes of `/oauth/authorize` and the `other` fallback of their audit event, the type that tells the
+metadata to store from the one that was validated, the error table, the endpoint inventory against
+section 4.1, the OpenAPI document, and the absence of any Node.js dependency in the root entry.

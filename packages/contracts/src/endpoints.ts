@@ -105,8 +105,9 @@ function endpoint<const Contract extends EndpointContract>(contract: Contract): 
 const UNAVAILABLE = ['INTERNAL_ERROR', 'SERVICE_UNAVAILABLE'] as const;
 /**
  * `INTERACTION_NOT_FOUND` also answers an interaction whose cookie was replaced by a later
- * authorization request of the same browser: there is one interaction at a time per browser, and
- * the web application must offer to start again from the client (section 3.4; ADR-0001, E4).
+ * authorization request of the same browser: there is one interaction at a time per browser
+ * (section 3.4; ADR-0001, E4). The web application shows the same screen for both codes, without
+ * any form, which tells the user to start again from the client (section 7.2; ADR-0004, E7).
  */
 const INTERACTION = ['INTERACTION_NOT_FOUND', 'INTERACTION_EXPIRED'] as const;
 const ADMIN = ['UNAUTHORIZED', 'FORBIDDEN', 'RATE_LIMITED'] as const;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Version of the normative specification these contracts implement. */
-export const SPEC_VERSION = '1.1.0';
+export const SPEC_VERSION = '1.2.0';
 
 export const UuidV7Schema = z.uuidv7();
 
@@ -87,7 +87,10 @@ export const NameSchema = z.string().trim().min(1).max(NAME_MAX_LENGTH);
  * Cookie names mandated by `SEC-06`; the `insecure` set is the HTTP-only development fallback.
  * `resume` is the cookie the OIDC engine reads when the browser returns to
  * `/oauth/authorize/<uid>`. Its `Path` is that very path, which the `__Host-` prefix forbids: it
- * is the only cookie outside that prefix (specification, section 3.4; ADR-0001, E3).
+ * is the only cookie outside that prefix (specification, section 3.4; ADR-0001, E3). The engine
+ * does not compare its value with that path: before it hands the request over, the server checks
+ * that the interaction cookie and every occurrence of the resume cookie equal `<uid>` (ADR-0004,
+ * E10).
  */
 export const COOKIE_NAMES = {
   secure: {

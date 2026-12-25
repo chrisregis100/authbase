@@ -252,9 +252,9 @@ describe('buildPath', () => {
   });
 });
 
-describe('cookies (SEC-06, specification 1.1.0)', () => {
-  it('implements version 1.1.0 of the specification', () => {
-    expect(SPEC_VERSION).toBe('1.1.0');
+describe('cookies (SEC-06)', () => {
+  it('implements version 1.2.0 of the specification', () => {
+    expect(SPEC_VERSION).toBe('1.2.0');
   });
 
   it('names the session, interaction, CSRF and resume cookies', () => {

@@ -666,7 +666,10 @@ export function parseAuditMetadata<Event extends AuditEventType>(
 
 /**
  * Audit event as returned by the API. `clientId` is the public OAuth `client_id`, like everywhere
- * else in the API. `metadata` is not narrowed per event so that past events stay readable.
+ * else in the API and as the `client_id` column of `audit_logs` stores it: the one of a client
+ * registered when the event occurred, which may have been deleted since, and `null` otherwise
+ * (specification, section 5.2). `metadata` is not narrowed per event so that past events stay
+ * readable.
  */
 export const AuditLogEntrySchema = z
   .object({
