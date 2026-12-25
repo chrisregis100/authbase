@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  AUTHORIZE_DENIED_ERRORS,
+  AUTHORIZE_ERROR_OTHER,
+  AUTHORIZE_ERRORS,
   AUDIT_EVENT_METADATA_SCHEMAS,
   AUDIT_EVENT_TYPES,
   AUDIT_METADATA_FORBIDDEN_KEYS,
@@ -17,7 +20,7 @@ import {
   parseAuditMetadata,
   redactSecrets,
 } from '../src/index.js';
-import type { AuditEventMetadata, AuditEventType } from '../src/index.js';
+import type { AuditEventMetadata, AuditEventType, AuthorizeDeniedError } from '../src/index.js';
 import { USER_ID } from './fixtures.js';
 
 /** One valid `metadata` per event of the catalogue (specification, section 4.4). */
@@ -533,6 +536,7 @@ const OUTSIDE_VALUES: readonly (readonly [
     'prompt',
     (text) => ({ ...validMetadata['oidc.authorize_granted'], prompt: text }),
   ],
+  ['oidc.authorize_denied', 'error', (text) => ({ error: text, scopes: ['openid'] })],
   ['oidc.authorize_denied', 'scopes', (text) => ({ error: 'invalid_scope', scopes: [text] })],
   ['oidc.code_exchanged', 'scopes', (text) => ({ scopes: [text], issuedRefreshToken: false })],
   ['oidc.token_refreshed', 'scopes', (text) => ({ familyId: USER_ID, scopes: [text] })],
@@ -659,7 +663,7 @@ describe('audit event catalogue (specification, section 4.4)', () => {
     ['auth.login_failed', { reason: 'unknown_email' }],
     ['auth.login_failed', { reason: 'wrong_password' }],
     ['auth.account_locked', { failedAttempts: 10 }],
-    ['oidc.authorize_denied', { error: 'user entered the password hunter2' }],
+    ['oidc.authorize_denied', { scopes: ['openid'] }],
     ['account.recovery_codes_regenerated', { count: 8 }],
     ['account.mfa_enabled', { type: 'sms' }],
     ['account.profile_updated', { changedFields: ['role'] }],
@@ -1176,6 +1180,7 @@ describe('a value chosen outside AuthBase cannot keep an event out of the log', 
   it('still throws for a defect of the calling code', () => {
     for (const [event, metadata] of [
       ['oidc.authorize_denied', { error: 'invalid_scope', scopes: 'openid profile' }],
+      ['oidc.authorize_denied', { error: 400 }],
       ['oidc.authorize_denied', { error: 'invalid_scope', scopes: ['openid', 42] }],
       ['admin.access_denied', { reason: 'insufficient_role' }],
       ['admin.access_denied', { path: ['/admin'], reason: 'insufficient_role' }],
@@ -1184,6 +1189,103 @@ describe('a value chosen outside AuthBase cannot keep an event out of the log', 
       ['oidc.backchannel_logout_failed', { errorCode: null, attempt: 1 }],
     ] as const) {
       expect(() => parseAuditMetadata(event, metadata), JSON.stringify(metadata)).toThrow();
+    }
+  });
+});
+
+describe('error code of a refused authorization (specification, sections 3.1 and 4.4)', () => {
+  const recorded = (error: unknown) => parseAuditMetadata('oidc.authorize_denied', { error }).error;
+
+  it('lists the fifteen codes /oauth/authorize answers with (ADR-0004, E8)', () => {
+    expect([...AUTHORIZE_ERRORS].sort()).toEqual(
+      [
+        'invalid_request',
+        'invalid_client',
+        'invalid_redirect_uri',
+        'access_denied',
+        'unsupported_response_type',
+        'unsupported_response_mode',
+        'invalid_scope',
+        'invalid_target',
+        'login_required',
+        'consent_required',
+        'interaction_required',
+        'request_not_supported',
+        'request_uri_not_supported',
+        'registration_not_supported',
+        'server_error',
+      ].sort(),
+    );
+    expect(new Set(AUTHORIZE_ERRORS).size).toBe(15);
+    expect(AUTHORIZE_ERRORS).not.toContain('unauthorized_client');
+  });
+
+  it('closes the recorded list on these codes and the fallback value', () => {
+    expect(AUTHORIZE_ERROR_OTHER).toBe('other');
+    expect(AUTHORIZE_DENIED_ERRORS).toEqual([...AUTHORIZE_ERRORS, 'other']);
+    const error = AUDIT_EVENT_METADATA_SCHEMAS['oidc.authorize_denied'].shape.error;
+    expect(error.out.options).toEqual([...AUTHORIZE_DENIED_ERRORS]);
+    const fallback: AuthorizeDeniedError = recorded('temporarily_unavailable');
+    expect(fallback).toBe(AUTHORIZE_ERROR_OTHER);
+  });
+
+  it.each(AUTHORIZE_ERRORS)('keeps the code %s', (code) => {
+    expect(recorded(code)).toBe(code);
+    expect(
+      parseAuditMetadata('oidc.authorize_denied', { error: code, scopes: ['openid'] }),
+    ).toEqual({ error: code, scopes: ['openid'] });
+  });
+
+  it('keeps the fallback value when it is recorded again', () => {
+    expect(recorded(AUTHORIZE_ERROR_OTHER)).toBe('other');
+  });
+
+  it.each([
+    ['a code of another endpoint', 'unauthorized_client'],
+    ['a code the list does not have', 'temporarily_unavailable'],
+    ['a code in another case', 'Invalid_Request'],
+    ['a code with spaces around it', ' invalid_request '],
+    ['a code in fullwidth characters', fullwidth('invalid_request')],
+    ['a code with an invisible character', withInvisible('invalid_request', '\u200B')],
+    ['two codes', 'invalid_request invalid_scope'],
+    ['an empty string', ''],
+    ['a sentence', 'user entered the password hunter2'],
+    ['the name of a property of Object.prototype', 'constructor'],
+    ['a text of 10 000 characters', 'x'.repeat(10_000)],
+    ['a text PostgreSQL refuses', 'nul\u0000byte lone\uD800surrogate'],
+  ])('records %s as other', (_label, code) => {
+    expect(recorded(code)).toBe('other');
+  });
+
+  it.each(SECRET_VALUES)('records %s as other, whole or within a code', (_label, value) => {
+    expect(recorded(value)).toBe('other');
+    expect(recorded(`invalid_request ${value}`)).toBe('other');
+    expect(recorded(`invalid_request_${value}`)).toBe('other');
+  });
+
+  it.each([
+    ['a number', 400],
+    ['a boolean', true],
+    ['null', null],
+    ['a missing value', undefined],
+    ['a list of codes', ['invalid_request']],
+    ['an object', { error: 'invalid_request' }],
+    ['a String object', Object('invalid_request') as unknown],
+  ])('refuses %s, a defect of the calling code', (_label, error) => {
+    expect(() => parseAuditMetadata('oidc.authorize_denied', { error })).toThrow();
+  });
+
+  it('records the seven codes of the engine the list of version 1.1.0 refused', () => {
+    for (const code of [
+      'invalid_client',
+      'invalid_redirect_uri',
+      'invalid_target',
+      'unsupported_response_mode',
+      'request_not_supported',
+      'request_uri_not_supported',
+      'registration_not_supported',
+    ]) {
+      expect(parseAuditMetadata('oidc.authorize_denied', { error: code })).toEqual({ error: code });
     }
   });
 });

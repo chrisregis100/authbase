@@ -458,18 +458,50 @@ const ERROR_CODE_MAX_LENGTH = 64;
  */
 const ErrorCodeSchema = recordedText(ERROR_CODE_MAX_LENGTH);
 
-/** Errors that `/oauth/authorize` can return (specification, section 3.1). */
+/**
+ * `error` codes `/oauth/authorize` answers with, on the `/error` page or in the redirection to the
+ * client (specification, section 3.1). They are those of the OIDC engine, which AuthBase does not
+ * rewrite; the list is checked again at each upgrade of the engine (ADR-0004, E8).
+ */
 export const AUTHORIZE_ERRORS = [
   'invalid_request',
-  'unauthorized_client',
+  'invalid_client',
+  'invalid_redirect_uri',
   'access_denied',
   'unsupported_response_type',
+  'unsupported_response_mode',
   'invalid_scope',
+  'invalid_target',
   'login_required',
   'consent_required',
   'interaction_required',
+  'request_not_supported',
+  'request_uri_not_supported',
+  'registration_not_supported',
   'server_error',
 ] as const;
+export type AuthorizeError = (typeof AUTHORIZE_ERRORS)[number];
+
+/** What `oidc.authorize_denied` records in place of a code that is not in `AUTHORIZE_ERRORS`. */
+export const AUTHORIZE_ERROR_OTHER = 'other';
+
+/** Values of `error` in the `metadata` of `oidc.authorize_denied`, once recorded. */
+export const AUTHORIZE_DENIED_ERRORS = [...AUTHORIZE_ERRORS, AUTHORIZE_ERROR_OTHER] as const;
+export type AuthorizeDeniedError = (typeof AUTHORIZE_DENIED_ERRORS)[number];
+
+const KNOWN_AUTHORIZE_ERRORS: ReadonlySet<string> = new Set(AUTHORIZE_ERRORS);
+
+/**
+ * `error` code of the authorization response that was sent. The list is closed once recorded, and
+ * the recording never fails on a string: the caller chooses the request, hence the code, and a
+ * code the list does not have must not keep the event out of the log. Such a code, whatever it
+ * holds, is recorded `other`. A value that is not a string is a defect of the calling code
+ * (ADR-0004, E9).
+ */
+const AuthorizeDeniedErrorSchema = z
+  .string()
+  .overwrite((code) => (KNOWN_AUTHORIZE_ERRORS.has(code) ? code : AUTHORIZE_ERROR_OTHER))
+  .pipe(z.enum(AUTHORIZE_DENIED_ERRORS));
 
 const MfaMethodSchema = z.enum(['totp', 'recovery_code']);
 const SessionChangeReasonSchema = z.enum(['login', 'mfa_verified', 'password_changed']);
@@ -542,7 +574,7 @@ export const AUDIT_EVENT_METADATA_SCHEMAS = {
     silent: z.boolean(),
   }),
   'oidc.authorize_denied': metadata({
-    error: z.enum(AUTHORIZE_ERRORS),
+    error: AuthorizeDeniedErrorSchema,
     scopes: ScopeListSchema.optional(),
   }),
   'oidc.code_exchanged': metadata({

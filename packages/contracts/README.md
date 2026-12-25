@@ -101,17 +101,17 @@ differs from what the schemas generate, so a schema change must come with the re
 
 ## Transverse contracts
 
-| Subject      | Exports                                                                                                                                                                                     |
-| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                                                                        |
-| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                                                                        |
-| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `redactSecrets`, `looksLikeSecret`, `AUDIT_REDACTED`, `AUDIT_TRUNCATED` |
-| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                                                                        |
-| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                                                                         |
-| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                                                                           |
-| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `compromisedPasswordKey`, `passwordLength`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                      |
-| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                                                                            |
-| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                                                                                |
+| Subject      | Exports                                                                                                                                                                                                                                                             |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                                                                                                                                                |
+| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                                                                                                                                                |
+| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `redactSecrets`, `looksLikeSecret`, `AUDIT_REDACTED`, `AUDIT_TRUNCATED`, `AUTHORIZE_ERRORS`, `AUTHORIZE_DENIED_ERRORS`, `AUTHORIZE_ERROR_OTHER` |
+| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                                                                                                                                                |
+| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                                                                                                                                                 |
+| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                                                                                                                                                   |
+| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `compromisedPasswordKey`, `passwordLength`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                                                                                              |
+| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                                                                                                                                                    |
+| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                                                                                                                                                        |
 
 ### Rules a server must apply on top of the schemas
 
@@ -170,10 +170,11 @@ out of `metadata`:
    issues or stores is replaced by `[REDACTED]` (`AUDIT_REDACTED`).
 
 The third barrier redacts and never refuses. A refusal would let whoever chooses a string keep an
-event out of the log: an unsupported scope of 43 letters in `oidc.authorize_denied`, a path segment
-of 43 characters in `admin.access_denied`. `parseAuditMetadata` therefore throws for a defect of
-the calling code only (unknown property, wrong type, value outside a closed list), never for the
-content of a string.
+event out of the log: an unsupported scope of 43 letters in `oidc.authorize_denied`, a request
+that makes the OIDC engine answer a code the list of that event does not have, a path segment of
+43 characters in `admin.access_denied`. `parseAuditMetadata` therefore throws for a defect of the
+calling code only (unknown property, wrong type, value outside a list the server fills from its
+own data), never for the content of a string.
 
 What is redacted (`redactSecrets`, `looksLikeSecret`):
 
@@ -240,14 +241,15 @@ the same event. `client_id` is a column of `audit_logs`, not a `metadata` proper
 
 Properties whose value is chosen outside AuthBase accept any string and bound what they record:
 
-| Property                                     | Chosen by            | Recorded                                                                                                                                                                  |
-| -------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scopes`, `addedScopes` (OIDC and consent)   | Caller of `/oauth/*` | A scope of `SCOPES` as it is; another one if it is a `scope-token` of 128 characters at most that does not look like a secret, `[REDACTED]` otherwise; 64 entries at most |
-| `prompt` (`oidc.authorize_granted`)          | Caller               | `none`, `login`, `consent`, `select_account`; `[REDACTED]` for any other value                                                                                            |
-| `tokenTypeHint` (`oidc.token_revoked`)       | Caller               | `refresh_token` or `access_token`; omitted otherwise, as RFC 7009 lets a server ignore a hint                                                                             |
-| `path` (`admin.access_denied`)               | Caller               | Without query string nor fragment, redacted segment by segment, 512 characters at most                                                                                    |
-| `reason` (`admin.jwks_key_*`)                | Administrator        | Redacted, 500 characters at most                                                                                                                                          |
-| `errorCode`, `statusCode` (back-channel, P2) | Relying party        | Redacted, 64 characters at most; any status from 0 to 999                                                                                                                 |
+| Property                                     | Chosen by                                  | Recorded                                                                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scopes`, `addedScopes` (OIDC and consent)   | Caller of `/oauth/*`                       | A scope of `SCOPES` as it is; another one if it is a `scope-token` of 128 characters at most that does not look like a secret, `[REDACTED]` otherwise; 64 entries at most |
+| `prompt` (`oidc.authorize_granted`)          | Caller                                     | `none`, `login`, `consent`, `select_account`; `[REDACTED]` for any other value                                                                                            |
+| `error` (`oidc.authorize_denied`)            | OIDC engine, for the request of the caller | One of the fifteen codes of `AUTHORIZE_ERRORS` as it is; `other` (`AUTHORIZE_ERROR_OTHER`) for any other string, compared exactly                                         |
+| `tokenTypeHint` (`oidc.token_revoked`)       | Caller                                     | `refresh_token` or `access_token`; omitted otherwise, as RFC 7009 lets a server ignore a hint                                                                             |
+| `path` (`admin.access_denied`)               | Caller                                     | Without query string nor fragment, redacted segment by segment, 512 characters at most                                                                                    |
+| `reason` (`admin.jwks_key_*`)                | Administrator                              | Redacted, 500 characters at most                                                                                                                                          |
+| `errorCode`, `statusCode` (back-channel, P2) | Relying party                              | Redacted, 64 characters at most; any status from 0 to 999                                                                                                                 |
 
 A value that was cut ends with `[TRUNCATED]` (`AUDIT_TRUNCATED`). U+0000 and lone surrogates, which
 PostgreSQL `jsonb` refuses, are replaced by U+FFFD. Every other property is a closed value:
@@ -256,10 +258,16 @@ boolean, count, UUIDv7, member of a list, `kid`.
 What the server must do:
 
 - store the returned object, in the same transaction as the mutation it describes;
-- fill a closed property from a closed value: `oidc.authorize_denied.error` is the error AuthBase
-  answers once mapped to the list of section 3.1 (`AUTHORIZE_ERRORS`), never the raw error of the
-  engine; `kid` comes from the `signing_keys` row, never from the request path; `errorCode` is the
-  code of the transport error, never a piece of the response of the relying party;
+- fill a closed property from a closed value: `kid` comes from the `signing_keys` row, never from
+  the request path; `errorCode` is the code of the transport error, never a piece of the response
+  of the relying party;
+- pass to `oidc.authorize_denied.error` the `error` code of the authorization response that was
+  sent, as the OIDC engine answered it and without mapping it: one event per request, with the
+  last code when the engine reports two errors for it. A code that is not in `AUTHORIZE_ERRORS`
+  comes back as `other` and is never refused. The server then writes the original code in the
+  application log at level `warn`, with the `requestId`, if it matches `^[a-z_]{1,64}$`; `other`
+  in production is an alert, and the list is completed by a revision of the specification
+  (ADR-0004, E9);
 - treat a `ZodError` as a defect: answer `500 INTERNAL_ERROR`, roll the mutation back and log the
   event type and the paths of the issues, without their values. Never catch it to go on without
   the event;
@@ -307,7 +315,7 @@ the choice below applies until the specification is amended.
 | 15  | `KEY_ROTATION_CONFLICT` mentions an emergency flag the payload lacks; no code for an unknown `kid`  | No flag; an unknown `kid` answers `KEY_ROTATION_CONFLICT`                                                                                          |
 | 16  | `CLIENT_DISABLED` is tied to no `/api/v1` endpoint                                                  | Declared on the interaction endpoints                                                                                                              |
 | 17  | `FR-AUTH-07` lists `429` for `reset-password`; section 6.3 has no bucket for it                     | `RATE_LIMITED` declared; the threshold is to be specified                                                                                          |
-| 18  | Untyped audit fields (`reason`, `changedFields`, `error`, `scope`)                                  | Closed lists, see `src/audit.ts`; the `reason` of a JWKS event is a free text                                                                      |
+| 18  | Untyped audit fields (`reason`, `changedFields`, `scope`)                                           | Closed lists, see `src/audit.ts`; the `reason` of a JWKS event is a free text                                                                      |
 | 19  | Description text of a requested scope                                                               | `requestedScopes[].description` is a free string the server fills                                                                                  |
 | 20  | `amr` and `acr` in the `id_token`: always (3.3) or conditional (3.2)                                | Optional                                                                                                                                           |
 | 21  | `requestId`                                                                                         | Non-empty string; a UUIDv7 when AuthBase generates it                                                                                              |
