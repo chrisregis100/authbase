@@ -35,6 +35,9 @@ export const authorizationCodes = pgTable(
     expiresAt: timestamptz('expires_at').notNull(),
     consumedAt: timestamptz('consumed_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
+    // oidc-provider grant that issued this code. Replay revocation uses it
+    // after the Redis consumed-code mapping is gone, including access-only grants.
+    grantId: text('grant_id'),
   },
   (table) => [
     unique('authorization_codes_code_hash_unique').on(table.codeHash),

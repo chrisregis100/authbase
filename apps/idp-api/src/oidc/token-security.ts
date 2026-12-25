@@ -29,19 +29,26 @@ export async function detectAuthorizationCodeReuse(input: {
         grantId:
           typeof payload.grantId === 'string'
             ? payload.grantId
-            : await readConsumedCodeGrant(input.redis, digest),
+            : ((await readConsumedCodeGrant(input.redis, digest)) ??
+              (await readStoredCodeGrant(input.db, digest))),
       };
     }
   }
   const rows = await input.db
-    .select({ consumedAt: authorizationCodes.consumedAt })
+    .select({
+      consumedAt: authorizationCodes.consumedAt,
+      grantId: authorizationCodes.grantId,
+    })
     .from(authorizationCodes)
     .where(eq(authorizationCodes.codeHash, digest))
     .limit(1);
   const reused = rows[0]?.consumedAt !== null && rows[0]?.consumedAt !== undefined;
+  const storedGrantId = rows[0]?.grantId;
   return {
     reused,
-    grantId: reused ? await readConsumedCodeGrant(input.redis, digest) : undefined,
+    grantId: reused
+      ? ((await readConsumedCodeGrant(input.redis, digest)) ?? grantIdOrUndefined(storedGrantId))
+      : undefined,
   };
 }
 
@@ -265,6 +272,22 @@ async function revokeGrantMembers(redis: Redis, grantId: string): Promise<void> 
   }
   await redis.del(`oidc:grant:${grantId}`);
   await redis.del(`oidc:Grant:${grantId}`);
+}
+
+async function readStoredCodeGrant(db: Database, digest: string): Promise<string | undefined> {
+  const rows = await db
+    .select({ grantId: authorizationCodes.grantId })
+    .from(authorizationCodes)
+    .where(eq(authorizationCodes.codeHash, digest))
+    .limit(1);
+  return grantIdOrUndefined(rows[0]?.grantId);
+}
+
+function grantIdOrUndefined(value: string | null | undefined): string | undefined {
+  if (typeof value !== 'string' || value.length === 0) {
+    return undefined;
+  }
+  return value;
 }
 
 function parsePayload(raw: string): { consumed?: unknown; grantId?: unknown } {

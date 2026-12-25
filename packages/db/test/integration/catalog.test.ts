@@ -164,6 +164,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'expires_at timestamp(3) with time zone NOT NULL',
       'consumed_at timestamp(3) with time zone',
       'created_at timestamp(3) with time zone NOT NULL DEFAULT now()',
+      'grant_id text',
     ],
     indexes: [
       'CREATE INDEX auth_codes_expires_idx ON public.authorization_codes USING btree (expires_at)',

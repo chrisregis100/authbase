@@ -236,6 +236,45 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
     expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
   });
 
+  it('revokes an access-only grant when a consumed code is replayed after Redis expiry', async () => {
+    const issued = await issueCode(harness, origin, {
+      scope: 'openid profile',
+    });
+    const first = await exchangeCode(origin, issued);
+    expect(first.status).toBe(200);
+    const tokens = (await first.json()) as TokenResponse;
+    expect(tokens.refresh_token).toBeUndefined();
+    const later = await issueCode(harness, origin, {
+      scope: 'openid profile',
+      session: issued,
+    });
+    const laterExchange = await exchangeCode(origin, later);
+    expect(laterExchange.status).toBe(200);
+    const laterTokens = (await laterExchange.json()) as TokenResponse;
+    const digest = hashOpaqueToken(issued.code);
+    await harness.redis.del(`oidc:AuthorizationCode:${digest}`);
+    await harness.redis.del(`oidc:consumed-code:${digest}`);
+
+    const replay = await exchangeCode(origin, issued);
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const userinfo = await fetch(`${origin}/oauth/userinfo`, {
+      headers: { authorization: `Bearer ${tokens.access_token}`, ...PROXY_HEADERS },
+    });
+    expect(userinfo.status).toBe(401);
+    const laterUserinfo = await fetch(`${origin}/oauth/userinfo`, {
+      headers: { authorization: `Bearer ${laterTokens.access_token}`, ...PROXY_HEADERS },
+    });
+    expect(laterUserinfo.status).toBe(200);
+    const sessionRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, issued.sessionId));
+    expect(sessionRows[0]?.revokedAt).toBeNull();
+    expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
+  });
+
   it('does not treat a code-reuse revoked refresh as SEC-10 after rotation', async () => {
     const issued = await issueCode(harness, origin, {
       scope: 'openid offline_access',

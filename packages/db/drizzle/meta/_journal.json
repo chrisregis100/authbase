@@ -15,6 +15,13 @@
       "when": 1798220426476,
       "tag": "0001_audit_logs_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798226292027,
+      "tag": "0002_authorization_codes_grant_id",
+      "breakpoints": true
     }
   ]
 }

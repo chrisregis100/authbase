@@ -138,7 +138,12 @@ export class OidcAdapter implements Adapter {
     if (this.#name === 'AuthorizationCode') {
       await this.#deps.db
         .update(authorizationCodes)
-        .set({ consumedAt: new Date() })
+        .set({
+          consumedAt: new Date(),
+          ...(typeof payload.grantId === 'string' && payload.grantId.length > 0
+            ? { grantId: payload.grantId }
+            : {}),
+        })
         .where(
           and(
             eq(authorizationCodes.codeHash, hashOpaqueToken(id)),
@@ -406,8 +411,15 @@ export class OidcAdapter implements Adapter {
         state: null,
         expiresAt,
         consumedAt: consumed ? new Date() : null,
+        grantId: typeof payload.grantId === 'string' ? payload.grantId : null,
       })
       .onConflictDoNothing();
+    if (typeof payload.grantId === 'string' && payload.grantId.length > 0) {
+      await this.#deps.db
+        .update(authorizationCodes)
+        .set({ grantId: payload.grantId })
+        .where(eq(authorizationCodes.codeHash, hashOpaqueToken(code)));
+    }
   }
 
   async #mirrorRefreshToken(token: string, payload: AdapterPayload): Promise<void> {
