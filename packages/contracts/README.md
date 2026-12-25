@@ -1,0 +1,189 @@
+# @authbase/contracts
+
+Single source of truth for the internal API of AuthBase SSO (`/healthz`, `/readyz`, `/api/v1/*`):
+Zod request and response schemas, inferred TypeScript types, canonical error codes, cursor
+pagination, the `audit_logs` event catalogue, scopes and OIDC claims, and the shared validation
+rules. It implements version `1.0.0` of the specification, Phase 1 endpoints only.
+
+## Entry points
+
+| Import                             | Content                                                      | Depends on                  |
+| :--------------------------------- | :----------------------------------------------------------- | :-------------------------- |
+| `@authbase/contracts`              | Everything below except the routes. Safe in a browser.       | `zod`                       |
+| `@authbase/contracts/openapi`      | `routes` for `@hono/zod-openapi` and `buildOpenApiDocument`. | `@hono/zod-openapi`, `hono` |
+| `@authbase/contracts/openapi.json` | Generated OpenAPI 3.1 document, committed.                   | nothing                     |
+
+`@hono/zod-openapi` and `hono` are optional peer dependencies: `apps/web` and `packages/sdk` install
+neither. The root entry imports nothing but `zod`, uses no Node.js global and has no side effect.
+
+## Naming
+
+- Schemas: `<Operation>{Params|Query|Request|Response}Schema`, for example `LoginRequestSchema`,
+  `ListClientsQuerySchema`, `RevokeSigningKeyParamsSchema`. `Request` is the JSON body.
+- Types: the schema name without `Schema` (`LoginRequest`), inferred from the parsed output. Where
+  parsing applies a default or a coercion, `<Name>Input` is the type before parsing
+  (`CreateClientRequestInput`, `ListClientsQueryInput`): forms and fetch calls use `Input`.
+- Shared objects: `SessionUserSchema`, `OAuthClientSchema`, `SigningKeySchema`,
+  `AccountSessionSchema`, `AuthorizedAppSchema`, `AuditLogEntrySchema`, `PageInfoSchema`.
+- Operations are keyed in camelCase in `endpoints` and `routes` (`login`, `createClient`,
+  `revokeSigningKey`); the key is also the OpenAPI `operationId`.
+- Constants are `UPPER_SNAKE_CASE` tuples or objects (`SCOPES`, `API_ERROR_STATUS`,
+  `AUDIT_EVENT_TYPES`); there is no `enum`.
+
+Every object parsed from a request is a `z.strictObject`: an unknown property is a
+`400 VALIDATION_ERROR`. Response schemas are not strict, so a server can add a property without
+breaking deployed clients.
+
+## Endpoints
+
+`endpoints` describes each operation: `method`, `path` (as in the specification, `:name`
+parameters), `auth`, `params`, `query`, `body`, `responses` by status, and `errors`, the canonical
+codes the operation can answer with.
+
+```ts
+import { buildPath, endpoints, LoginResponseSchema } from '@authbase/contracts';
+import type { LoginRequest } from '@authbase/contracts';
+
+const body: LoginRequest = { email, password };
+const response = await fetch(endpoints.login.path, { method: 'POST', body: JSON.stringify(body) });
+const result = LoginResponseSchema.parse(await response.json());
+
+buildPath(endpoints.getClient.path, { id }); // percent-encodes each parameter
+```
+
+`auth` follows the legend of the specification: `csrf` (`X-CSRF-Token`, CSRF cookie and `Origin`),
+`session`, `admin` (session of an `admin` user), `interaction` (interaction cookie matching `:uid`).
+
+## Server: `@hono/zod-openapi`
+
+```ts
+import { OpenAPIHono } from '@hono/zod-openapi';
+import {
+  API_ERROR_STATUS,
+  toValidationErrorDetails,
+  validationErrorCode,
+} from '@authbase/contracts';
+import { routes } from '@authbase/contracts/openapi';
+
+const app = new OpenAPIHono({
+  defaultHook: (result, c) => {
+    if (result.success) return;
+    const code = validationErrorCode(result.error.issues); // VALIDATION_ERROR | INVALID_REDIRECT_URI
+    return c.json(
+      { code, message, details: toValidationErrorDetails(result.error.issues), requestId },
+      API_ERROR_STATUS[code],
+    );
+  },
+});
+
+app.openapi(routes.login, (c) => {
+  const { email, password } = c.req.valid('json'); // typed, email already normalized
+  return c.json({ status: 'authenticated', user }, 200);
+});
+```
+
+- `routes.<name>.getRoutingPath()` is the `:name` path of the specification.
+- A request whose content type is not JSON never reaches a handler: `@hono/zod-openapi` throws an
+  `HTTPException` with status 415 before validation. The specification has no code for it; map it
+  in `app.onError` (see the open points below).
+- Validation messages written in this package are in French. Call `z.config(z.locales.fr())` once
+  at startup so that the built-in Zod messages are too.
+
+## OpenAPI document
+
+```sh
+pnpm --filter @authbase/contracts openapi        # build, then write packages/contracts/openapi.json
+pnpm --filter @authbase/contracts openapi:check  # fail if the committed document is out of date
+```
+
+The command fails if the generator prints anything. `pnpm test` also fails when `openapi.json`
+differs from what the schemas generate, so a schema change must come with the regenerated document.
+
+## Transverse contracts
+
+| Subject      | Exports                                                                                                                               |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                  |
+| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                  |
+| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `looksLikeSecret` |
+| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                  |
+| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                   |
+| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                     |
+| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                            |
+| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                      |
+| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                          |
+
+### Rules a server must apply on top of the schemas
+
+Two rules answer with their own error code, so the request schemas deliberately do not enforce them:
+
+1. **Password policy (`FR-AUTH-02`)**. Request bodies only bound a password to 1..1024 UTF-16 code
+   units and never trim it. The server calls
+   `checkPasswordPolicy(password, { email, currentPassword, isCompromised })` and answers
+   `422 PASSWORD_POLICY_VIOLATION` with `details: { violations }` when the result is not empty. The
+   list of compromised passwords is not part of this package, which ships to the browser: the
+   server supplies the lookup, which receives the lowercased password. `apps/web` may call the same
+   function without `isCompromised` for inline feedback.
+2. **Redirect URIs (`SEC-08`)**. `RedirectUriSchema` enforces every rule that does not depend on the
+   environment and tolerates `http://localhost` and `http://127.0.0.1`. In production the server
+   must also reject any URI for which `findRedirectUriViolation(uri)` is not `null`; its default
+   options refuse every `http://` URI. At `/oauth/authorize` and `/oauth/logout`, compare with
+   `isRegisteredRedirectUri`, which never normalizes.
+
+`UpdateClientRequestSchema` can only check the consent rule of third-party clients when both
+`isFirstParty` and `requireConsent` are sent: the server checks it again on the merged client.
+
+### Audit metadata
+
+`parseAuditMetadata(eventType, metadata)` must be called before every insert into `audit_logs`.
+Three barriers keep secrets out of `metadata`:
+
+1. each event has a strict schema, so only the properties of the catalogue are accepted;
+2. a schema that declares a property named like a credential (`AUDIT_METADATA_FORBIDDEN_KEYS`)
+   throws when the module loads;
+3. no string value may have the shape of a credential AuthBase issues or stores (JWT, token of 256
+   bits or more, `ab_sec_` secret, Argon2 hash, `Authorization` value, `otpauth://` URI, TOTP
+   secret or code, recovery code).
+
+The third barrier is a heuristic safety net for the one free-text property (`reason` of the JWKS
+events); the first two are structural.
+
+## Decisions on points the specification leaves open
+
+Names, codes and statuses come from the specification unchanged. Where it is silent or inconsistent,
+the choice below applies until the specification is amended.
+
+| #   | Point                                                                                               | Choice                                                                                                                                             |
+| :-- | :-------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `client_id` is `ab_cli_<24>` (`FR-ADM-02`) but the seed uses `demo-app-1`                           | `ClientIdSchema` only constrains the alphabet and length; `GENERATED_CLIENT_ID_PATTERN` describes generated ids                                    |
+| 2   | `clientId` of audit entries and filters: internal UUID in the table, public id elsewhere in the API | Public `client_id` everywhere in the API                                                                                                           |
+| 3   | `GET /interactions/:uid`: section 4.1 omits `params`, section 3.4 has it                            | `params` included; `params.prompt` and `params.loginHint` optional                                                                                 |
+| 4   | `POST /auth/logout` is `Session + CSRF` in 4.1 but idempotent `204` in `FR-AUTH-09`                 | CSRF only, no `UNAUTHORIZED`                                                                                                                       |
+| 5   | Body of `/readyz` when it answers `503`                                                             | `{ status: "not_ready", checks }`, each check `ok` or `error`                                                                                      |
+| 6   | Shape of `user` in the login response, of `client`, and of an audit log item                        | `user` as in `/auth/session`; `client` and audit items from the table columns, camelCase, without any secret                                       |
+| 7   | Format of timestamps in responses                                                                   | ISO-8601 UTC strings                                                                                                                               |
+| 8   | `details` of errors                                                                                 | Optional, except: `fieldErrors` (+ `formErrors`) for validation errors, `violations` for the password policy, `retryAfterSec` for a locked account |
+| 9   | "12 to 128 characters"                                                                              | Unicode code points; no Unicode normalization; the local-part rule ignores local parts shorter than 3 characters                                   |
+| 10  | `FR-AUTH-08` requires a new password "distinct from the old one" without an error code              | Violation `same_as_current` of `422 PASSWORD_POLICY_VIOLATION`                                                                                     |
+| 11  | Maximum length of an email                                                                          | 254 characters                                                                                                                                     |
+| 12  | Cursor "signed/structured"                                                                          | Unsigned base64url JSON `{ id, sortKey }`, validated by Zod: it carries no authority                                                               |
+| 13  | `requirePkce` is validated by `FR-ADM-02` but absent from the payload of 4.1                        | Not an input; always `true` in responses                                                                                                           |
+| 14  | "Editable fields" of `PATCH /admin/clients/:id`                                                     | Every creation field except `clientType`; `clientId` is immutable too                                                                              |
+| 15  | `KEY_ROTATION_CONFLICT` mentions an emergency flag the payload lacks; no code for an unknown `kid`  | No flag; an unknown `kid` answers `KEY_ROTATION_CONFLICT`                                                                                          |
+| 16  | `CLIENT_DISABLED` is tied to no `/api/v1` endpoint                                                  | Declared on the interaction endpoints                                                                                                              |
+| 17  | `FR-AUTH-07` lists `429` for `reset-password`; section 6.3 has no bucket for it                     | `RATE_LIMITED` declared; the threshold is to be specified                                                                                          |
+| 18  | Untyped audit fields (`reason`, `changedFields`, `error`, `scope`)                                  | Closed lists, see `src/audit.ts`                                                                                                                   |
+| 19  | Description text of a requested scope                                                               | `requestedScopes[].description` is a free string the server fills                                                                                  |
+| 20  | `amr` and `acr` in the `id_token`: always (3.3) or conditional (3.2)                                | Optional                                                                                                                                           |
+| 21  | `requestId`                                                                                         | Non-empty string; a UUIDv7 when AuthBase generates it                                                                                              |
+| 22  | Bounds the specification does not give                                                              | Description 500, search 100, revocation reason 500, URI 2048; `grantTypes` always contains `authorization_code`; URIs with credentials are refused |
+| 23  | `gracePeriodHours`                                                                                  | `0` only in Phase 1 (`ROTATE_SECRET_MAX_GRACE_PERIOD_HOURS`)                                                                                       |
+| 24  | Request with a content type other than JSON                                                         | No canonical code exists; `400 VALIDATION_ERROR` is recommended                                                                                    |
+
+## Tests
+
+`pnpm --filter @authbase/contracts test` covers, among others: the rejection of unknown properties
+on every request schema at every depth, the bounds of the password policy, the redirect URI
+rejection cases and exact matching, the exclusion of secrets from audit metadata, the error table,
+the endpoint inventory against section 4.1, the OpenAPI document, and the absence of any Node.js
+dependency in the root entry.
