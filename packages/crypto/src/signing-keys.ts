@@ -1,3 +1,5 @@
+import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
+
 import { calculateJwkThumbprint, exportJWK, generateKeyPair } from 'jose';
 
 import { decodeBase64Url } from './encoding.js';
@@ -11,8 +13,11 @@ const RSA_MODULUS_LENGTHS = [2048, 3072, 4096] as const;
 export type RsaModulusLength = (typeof RSA_MODULUS_LENGTHS)[number];
 
 const RSA_DEFAULT_MODULUS_LENGTH = 3072;
-const RSA_MIN_MODULUS_LENGTH_BYTES = 256;
+// 65537, the only public exponent this package generates.
+const RSA_PUBLIC_EXPONENT = 'AQAB';
 const P256_COORDINATE_LENGTH_BYTES = 32;
+
+const CONSISTENCY_TEST_MESSAGE = Buffer.from('authbase signing key consistency test', 'utf8');
 
 export interface RsaPublicSigningJwk {
   readonly kty: 'RSA';
@@ -92,6 +97,7 @@ function readParameter(jwk: Record<string, unknown>, name: string, byteLength?: 
   return value;
 }
 
+/** Reads a non-zero `Base64urlUInt` (RFC 7518 section 2): big-endian, without leading zero octet. */
 function readRsaUnsignedInteger(jwk: Record<string, unknown>, name: string) {
   const value = readParameter(jwk, name);
   const bytes = Buffer.from(value, 'base64url');
@@ -99,6 +105,70 @@ function readRsaUnsignedInteger(jwk: Record<string, unknown>, name: string) {
     throw invalidSigningKey(`parameter "${name}" is not a minimally encoded unsigned integer`);
   }
   return { value, bytes };
+}
+
+function isRsaModulusLength(bitLength: number): boolean {
+  return RSA_MODULUS_LENGTHS.some((length) => length === bitLength);
+}
+
+/**
+ * `signing_keys.public_jwk` is not authenticated, so a weak RSA key must not pass as `RS256`. The
+ * modulus is measured in bits, not octets: leading zero octets are refused, since they would let
+ * a short modulus fill 256 octets. It must be odd and of a size this package generates, and the
+ * exponent must be 65537, the only one it generates.
+ */
+function readRsaPublicParameters(jwk: Record<string, unknown>): { n: string; e: string } {
+  const { value: n, bytes: modulus } = readRsaUnsignedInteger(jwk, 'n');
+  const bitLength = modulus.byteLength * 8 - (Math.clz32(modulus.readUInt8(0)) - 24);
+  if (!isRsaModulusLength(bitLength)) {
+    throw invalidSigningKey('RSA modulus must be 2048, 3072 or 4096 bits long');
+  }
+  if (modulus.readUInt8(modulus.byteLength - 1) % 2 === 0) {
+    throw invalidSigningKey('RSA modulus is even');
+  }
+  if (jwk.e !== RSA_PUBLIC_EXPONENT) {
+    throw invalidSigningKey('RSA public exponent must be 65537, minimally encoded');
+  }
+  return { n, e: RSA_PUBLIC_EXPONENT };
+}
+
+/** Reads P-256 coordinates and lets OpenSSL check that they are a point of the curve. */
+function readP256PublicParameters(jwk: Record<string, unknown>): { x: string; y: string } {
+  const x = readParameter(jwk, 'x', P256_COORDINATE_LENGTH_BYTES);
+  const y = readParameter(jwk, 'y', P256_COORDINATE_LENGTH_BYTES);
+  try {
+    createPublicKey({ key: { kty: 'EC', crv: 'P-256', x, y }, format: 'jwk' });
+  } catch {
+    throw invalidSigningKey('"x" and "y" are not a point of P-256');
+  }
+  return { x, y };
+}
+
+/**
+ * Signs a fixed message with the private parameters and verifies it with the public ones. The
+ * syntax of the private parameters says nothing about whether they belong to the public key;
+ * only a signature does. The signature is discarded.
+ */
+function assertKeyPairConsistency(privateJwk: PrivateSigningJwk): void {
+  let consistent: boolean;
+  try {
+    const signature = sign(
+      'sha256',
+      CONSISTENCY_TEST_MESSAGE,
+      createPrivateKey({ key: { ...privateJwk }, format: 'jwk' }),
+    );
+    consistent = verify(
+      'sha256',
+      CONSISTENCY_TEST_MESSAGE,
+      createPublicKey({ key: { ...toPublicSigningJwk(privateJwk) }, format: 'jwk' }),
+      signature,
+    );
+  } catch {
+    consistent = false;
+  }
+  if (!consistent) {
+    throw invalidSigningKey('private parameters do not match the public key');
+  }
 }
 
 /**
@@ -117,39 +187,15 @@ export function toPublicSigningJwk(jwk: unknown): PublicSigningJwk {
     throw invalidSigningKey('"use" must be "sig"');
   }
   if (kty === 'RSA' && alg === 'RS256') {
-    const { value: n, bytes: modulus } = readRsaUnsignedInteger(jwk, 'n');
-    if (
-      modulus.byteLength < RSA_MIN_MODULUS_LENGTH_BYTES ||
-      (modulus.byteLength === RSA_MIN_MODULUS_LENGTH_BYTES && modulus.readUInt8(0) < 0x80)
-    ) {
-      throw invalidSigningKey('RSA modulus is shorter than 2048 bits');
-    }
-    const { value: e, bytes: exponent } = readRsaUnsignedInteger(jwk, 'e');
-    const isExponentAtLeastThree = exponent.byteLength > 1 || exponent.readUInt8(0) >= 3;
-    const isExponentOdd = exponent.readUInt8(exponent.byteLength - 1) % 2 === 1;
-    const isExponentLessThanModulus =
-      exponent.byteLength < modulus.byteLength ||
-      (exponent.byteLength === modulus.byteLength && Buffer.compare(exponent, modulus) < 0);
-    if (!isExponentAtLeastThree || !isExponentOdd || !isExponentLessThanModulus) {
-      throw invalidSigningKey('RSA public exponent is invalid');
-    }
-    return { kty, kid, alg, use: 'sig', n, e };
+    return { kty, kid, alg, use: 'sig', ...readRsaPublicParameters(jwk) };
   }
   if (kty === 'EC' && alg === 'ES256' && jwk.crv === 'P-256') {
-    return {
-      kty,
-      kid,
-      alg,
-      use: 'sig',
-      crv: 'P-256',
-      x: readParameter(jwk, 'x', P256_COORDINATE_LENGTH_BYTES),
-      y: readParameter(jwk, 'y', P256_COORDINATE_LENGTH_BYTES),
-    };
+    return { kty, kid, alg, use: 'sig', crv: 'P-256', ...readP256PublicParameters(jwk) };
   }
   throw invalidSigningKey('"kty", "alg" and "crv" must describe an RS256 or ES256 (P-256) key');
 }
 
-function toPrivateSigningJwk(jwk: unknown): PrivateSigningJwk {
+function readPrivateParameters(jwk: unknown): PrivateSigningJwk {
   const publicJwk = toPublicSigningJwk(jwk);
   const source = jwk as Record<string, unknown>;
   if (publicJwk.kty === 'EC') {
@@ -157,13 +203,19 @@ function toPrivateSigningJwk(jwk: unknown): PrivateSigningJwk {
   }
   return {
     ...publicJwk,
-    d: readParameter(source, 'd'),
-    p: readParameter(source, 'p'),
-    q: readParameter(source, 'q'),
-    dp: readParameter(source, 'dp'),
-    dq: readParameter(source, 'dq'),
-    qi: readParameter(source, 'qi'),
+    d: readRsaUnsignedInteger(source, 'd').value,
+    p: readRsaUnsignedInteger(source, 'p').value,
+    q: readRsaUnsignedInteger(source, 'q').value,
+    dp: readRsaUnsignedInteger(source, 'dp').value,
+    dq: readRsaUnsignedInteger(source, 'dq').value,
+    qi: readRsaUnsignedInteger(source, 'qi').value,
   };
+}
+
+function toPrivateSigningJwk(jwk: unknown): PrivateSigningJwk {
+  const privateJwk = readPrivateParameters(jwk);
+  assertKeyPairConsistency(privateJwk);
+  return privateJwk;
 }
 
 /** RFC 7638 SHA-256 thumbprint, base64url: the fingerprint shown for a key in the admin console. */

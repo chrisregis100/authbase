@@ -16,7 +16,7 @@ import {
 } from '../src/index.js';
 import type { GeneratedSigningKey, PrivateSigningJwk, PublicSigningJwk } from '../src/index.js';
 
-import { thrownBy } from './helpers.js';
+import { flipBit, thrownBy } from './helpers.js';
 
 const PRIVATE_PARAMETERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'];
 const ISSUER = 'https://auth.authbase.test';
@@ -25,16 +25,35 @@ const NOW = new Date('2026-12-25T08:16:00Z');
 const keyring = createMasterKeyring({ activeVersion: 1, keys: new Map([[1, randomBytes(32)]]) });
 
 let rsaKey: GeneratedSigningKey;
+let otherRsaKey: GeneratedSigningKey;
 let ecKey: GeneratedSigningKey;
 let otherEcKey: GeneratedSigningKey;
 
 beforeAll(async () => {
-  [rsaKey, ecKey, otherEcKey] = await Promise.all([
+  [rsaKey, otherRsaKey, ecKey, otherEcKey] = await Promise.all([
+    generateSigningKey('RS256', { now: NOW, rsaModulusLength: 2048 }),
     generateSigningKey('RS256', { now: NOW, rsaModulusLength: 2048 }),
     generateSigningKey('ES256', { now: NOW }),
     generateSigningKey('ES256', { now: NOW }),
   ]);
 });
+
+function rsaModulus(): Buffer {
+  if (rsaKey.publicJwk.kty !== 'RSA') {
+    throw new Error('expected an RSA key');
+  }
+  return Buffer.from(rsaKey.publicJwk.n, 'base64url');
+}
+
+function withModulus(modulus: Buffer): unknown {
+  return { ...rsaKey.publicJwk, n: modulus.toString('base64url') };
+}
+
+function withLeadingZero(base64Url: string): string {
+  return Buffer.concat([Buffer.alloc(1), Buffer.from(base64Url, 'base64url')]).toString(
+    'base64url',
+  );
+}
 
 async function signToken(privateJwk: PrivateSigningJwk): Promise<string> {
   return new SignJWT({ sid: '0193fe4c-7b1a-7c3e-9d2f-5a6b7c8d9e0f' })
@@ -199,6 +218,24 @@ describe('public JWK', () => {
     ['an EC key without y', () => ({ ...ecKey.publicJwk, y: undefined })],
     ['an EC coordinate of the wrong size', () => ({ ...ecKey.publicJwk, x: 'AQAB' })],
     [
+      'an EC point that is not on P-256',
+      () => ({
+        ...ecKey.publicJwk,
+        y: flipBit(ecKey.publicJwk.kty === 'EC' ? ecKey.publicJwk.y : ''),
+      }),
+    ],
+    [
+      'the EC point (0, 0)',
+      () => {
+        const zero = Buffer.alloc(32).toString('base64url');
+        return { ...ecKey.publicJwk, x: zero, y: zero };
+      },
+    ],
+    [
+      'an EC x coordinate taken from another key',
+      () => ({ ...ecKey.publicJwk, x: (otherEcKey.publicJwk as { x: string }).x }),
+    ],
+    [
       'a 1024-bit RSA modulus',
       () => ({ ...rsaKey.publicJwk, n: Buffer.alloc(128, 0xc3).toString('base64url') }),
     ],
@@ -216,11 +253,39 @@ describe('public JWK', () => {
         n: Buffer.concat([Buffer.alloc(128), Buffer.alloc(128, 0xc3)]).toString('base64url'),
       }),
     ],
+    [
+      'a 2048-bit RSA modulus with a leading zero octet',
+      () => withModulus(Buffer.concat([Buffer.alloc(1), rsaModulus()])),
+    ],
+    [
+      'an even RSA modulus',
+      () => {
+        const modulus = rsaModulus();
+        modulus[modulus.length - 1] = (modulus[modulus.length - 1] ?? 0) & 0xfe;
+        return withModulus(modulus);
+      },
+    ],
+    [
+      'a 2049-bit RSA modulus',
+      () => withModulus(Buffer.concat([Buffer.from([0x01]), Buffer.alloc(256, 0xff)])),
+    ],
+    ['a 2056-bit RSA modulus', () => withModulus(Buffer.alloc(257, 0xff))],
+    [
+      'a 3071-bit RSA modulus',
+      () => withModulus(Buffer.concat([Buffer.from([0x7f]), Buffer.alloc(383, 0xff)])),
+    ],
+    ['an 8192-bit RSA modulus', () => withModulus(Buffer.alloc(1024, 0xff))],
     ['a modulus that is not base64url', () => ({ ...rsaKey.publicJwk, n: 'not base64url!' })],
     ['a numeric exponent', () => ({ ...rsaKey.publicJwk, e: 65537 })],
+    ['a missing RSA exponent', () => ({ ...rsaKey.publicJwk, e: undefined })],
     ['an RSA exponent of one', () => ({ ...rsaKey.publicJwk, e: 'AQ' })],
-    ['an even RSA exponent', () => ({ ...rsaKey.publicJwk, e: 'Ag' })],
+    ['an RSA exponent of two', () => ({ ...rsaKey.publicJwk, e: 'Ag' })],
+    ['an RSA exponent of three', () => ({ ...rsaKey.publicJwk, e: 'Aw' })],
+    ['an even RSA exponent (65536)', () => ({ ...rsaKey.publicJwk, e: 'AQAA' })],
+    ['an odd RSA exponent other than 65537 (65539)', () => ({ ...rsaKey.publicJwk, e: 'AQAD' })],
+    ['a 33-bit RSA exponent (2^32 + 1)', () => ({ ...rsaKey.publicJwk, e: 'AQAAAAE' })],
     ['a zero-padded RSA exponent', () => ({ ...rsaKey.publicJwk, e: 'AAEAAQ' })],
+    ['a padded base64 RSA exponent', () => ({ ...rsaKey.publicJwk, e: 'AQAB==' })],
     [
       'an RSA exponent equal to the modulus',
       () => {
@@ -342,6 +407,81 @@ describe('private key serialization', () => {
         code: 'INVALID_SIGNING_KEY',
       });
     }
+  });
+
+  it.each(['d', 'p', 'q', 'dp', 'dq', 'qi'] as const)(
+    'refuses an RSA private parameter %s with a leading zero octet',
+    (name) => {
+      const privateJwk = parsePrivateSigningJwk(rsaKey.serializedPrivateJwk);
+      if (privateJwk.kty !== 'RSA') {
+        throw new Error('expected an RSA key');
+      }
+      const padded = { ...privateJwk, [name]: withLeadingZero(privateJwk[name]) };
+
+      expect(thrownBy(() => parsePrivateSigningJwk(JSON.stringify(padded)))).toMatchObject({
+        name: 'CryptoError',
+        code: 'INVALID_SIGNING_KEY',
+      });
+    },
+  );
+
+  it.each([
+    [
+      'RSA private parameters of another key',
+      () => ({ ...parsePrivateSigningJwk(otherRsaKey.serializedPrivateJwk), ...rsaKey.publicJwk }),
+    ],
+    [
+      'an RSA modulus of another key',
+      () => ({
+        ...parsePrivateSigningJwk(rsaKey.serializedPrivateJwk),
+        n: (otherRsaKey.publicJwk as { n: string }).n,
+      }),
+    ],
+    [
+      'RSA private parameters all equal to one',
+      () => ({ ...rsaKey.publicJwk, d: 'AQ', p: 'AQ', q: 'AQ', dp: 'AQ', dq: 'AQ', qi: 'AQ' }),
+    ],
+    [
+      'an even RSA prime factor, which OpenSSL refuses to sign with',
+      () => {
+        const privateJwk = parsePrivateSigningJwk(rsaKey.serializedPrivateJwk);
+        const factor = Buffer.from(privateJwk.kty === 'RSA' ? privateJwk.p : '', 'base64url');
+        factor[factor.length - 1] = (factor[factor.length - 1] ?? 0) & 0xfe;
+        return { ...privateJwk, p: factor.toString('base64url') };
+      },
+    ],
+    [
+      'an RSA private exponent longer than the modulus',
+      () => ({
+        ...parsePrivateSigningJwk(rsaKey.serializedPrivateJwk),
+        d: Buffer.alloc(300, 0xff).toString('base64url'),
+      }),
+    ],
+    [
+      'an EC private key of another key',
+      () => ({ ...ecKey.publicJwk, d: parsePrivateSigningJwk(otherEcKey.serializedPrivateJwk).d }),
+    ],
+    [
+      'an EC public point of another key',
+      () => ({ ...parsePrivateSigningJwk(ecKey.serializedPrivateJwk), ...otherEcKey.publicJwk }),
+    ],
+    [
+      'an EC private key of zero',
+      () => ({ ...ecKey.publicJwk, d: Buffer.alloc(32).toString('base64url') }),
+    ],
+    [
+      'an EC private key above the group order',
+      () => ({ ...ecKey.publicJwk, d: Buffer.alloc(32, 0xff).toString('base64url') }),
+    ],
+  ])('refuses %s', (_label, build) => {
+    const serialized = JSON.stringify(build());
+    const error = thrownBy(() => parsePrivateSigningJwk(serialized));
+
+    expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_SIGNING_KEY' });
+    expect(error).not.toHaveProperty('cause');
+    expect((error as Error).message).toBe(
+      'Invalid signing JWK: private parameters do not match the public key',
+    );
   });
 
   it('never quotes key material in its errors', () => {
