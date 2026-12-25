@@ -385,6 +385,19 @@ describe('PostgreSQL catalog after migration', () => {
     });
   });
 
+  it('installs the Phase 1 BEFORE UPDATE OR DELETE trigger on audit_logs', async () => {
+    const triggers = await catalogLines(sql`
+      SELECT t.tgname || ' ' || pg_get_triggerdef(t.oid) AS line
+      FROM pg_trigger t
+      WHERE t.tgrelid = 'public.audit_logs'::regclass AND NOT t.tgisinternal
+      ORDER BY t.tgname
+    `);
+
+    expect(triggers).toEqual([
+      'audit_logs_append_only CREATE TRIGGER audit_logs_append_only BEFORE DELETE OR UPDATE ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION audit_logs_reject_mutation()',
+    ]);
+  });
+
   it('generates no primary key in SQL: identifiers are UUIDv7 from the application', async () => {
     const defaults = await catalogLines(sql`
       SELECT c.table_name || '.' || c.column_name AS line

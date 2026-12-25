@@ -14,7 +14,7 @@ import {
   insertUser,
   publicClientId,
 } from './support/fixtures.js';
-import { expectViolation, useDatabase } from './support/harness.js';
+import { expectAppendOnlyViolation, expectViolation, useDatabase } from './support/harness.js';
 
 const db = useDatabase();
 
@@ -42,6 +42,41 @@ function asAppRole<Result>(run: (tx: DatabaseTransaction) => Promise<Result>): P
     return run(tx);
   });
 }
+
+describe('audit_logs append-only trigger', () => {
+  it('accepts an insert', async () => {
+    await expect(insertAuditLog(db, { eventType: 'auth.login_success' })).resolves.toMatchObject({
+      eventType: 'auth.login_success',
+      outcome: 'success',
+    });
+    await expect(db.$count(auditLogs)).resolves.toBe(1);
+  });
+
+  it('rejects an update with a clear error', async () => {
+    const log = await insertAuditLog(db);
+
+    await expectAppendOnlyViolation(
+      db.update(auditLogs).set({ outcome: 'failure' }).where(eq(auditLogs.id, log.id)),
+      'UPDATE',
+    );
+    await expect(db.query.auditLogs.findFirst()).resolves.toEqual(log);
+  });
+
+  it('rejects a delete with a clear error', async () => {
+    const log = await insertAuditLog(db);
+
+    await expectAppendOnlyViolation(db.delete(auditLogs).where(eq(auditLogs.id, log.id)), 'DELETE');
+    await expect(db.query.auditLogs.findFirst()).resolves.toEqual(log);
+  });
+
+  it('still allows TRUNCATE so the test harness can empty the table', async () => {
+    await insertAuditLog(db);
+
+    await db.execute(sql`TRUNCATE audit_logs`);
+
+    await expect(db.$count(auditLogs)).resolves.toBe(0);
+  });
+});
 
 describe('audit_logs under a role limited to INSERT and SELECT', () => {
   it('can append and read entries', async () => {

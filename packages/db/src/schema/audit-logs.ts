@@ -7,7 +7,9 @@ export const AUDIT_LOG_OUTCOMES = ['success', 'failure', 'denied'] as const;
 export type AuditLogOutcome = (typeof AUDIT_LOG_OUTCOMES)[number];
 
 // Specification 5.2, table 9. Append-only: rows are inserted and read, never
-// updated or deleted by the application.
+// updated or deleted by the application. Migration 0001 installs a
+// BEFORE UPDATE OR DELETE trigger that raises even for the table owner.
+// TRUNCATE is left available so test databases can empty the table.
 //
 // No foreign key leaves this table, on purpose. Any referential action would
 // rewrite or block entries when an account, a client or a session is deleted,
