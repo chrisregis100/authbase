@@ -177,6 +177,8 @@ describe('resolveCliConfig', () => {
     'postgres://authbase:p%2Fa%3Fs%23s%40word@localhost:5432/authbase',
     'postgres://authbase:p@ss@localhost:5432/authbase',
     'postgres://authbase:pw@localhost:5432/authbase?sslmode=require&application_name=probe',
+    'postgres://authbase:pw@localhost:5432/auth@base',
+    'postgres://authbase:pw@localhost:5432/authbase?application_name=user@example.com',
     'postgres://authbase:pw@[::1]:5432/authbase',
     'postgres:///authbase?host=/var/run/postgresql',
     'postgresql://localhost/authbase',

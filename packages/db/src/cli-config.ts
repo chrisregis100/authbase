@@ -99,7 +99,7 @@ export function resolveCliConfig(
   // An unencoded "/", "?" or "#" in the password ends the authority early, so
   // the driver reads the rest of the password as the host, the port or the
   // database, and the printed target then quotes it. Refuse without quoting.
-  if (/^postgres(?:ql)?:\/\/[^/?#]*[/?#].*@/.test(url)) {
+  if (/^postgres(?:ql)?:\/\/[^@/?#]*[/?#].*@/.test(url)) {
     return refuse(
       'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.',
     );
