@@ -17,6 +17,7 @@ import {
 } from '@authbase/contracts';
 import {
   auditLogs,
+  authorizationCodes,
   newId,
   oauthClients,
   refreshTokens,
@@ -188,6 +189,47 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
     expect(sessionRows[0]?.revokedAt).toBeNull();
     expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
     expect(await auditEvents(harness)).not.toContain('oidc.refresh_reuse_detected');
+  });
+
+  it('does not restore a tombstoned grant after code replay', async () => {
+    const issued = await issueCode(harness, origin, {
+      scope: 'openid profile offline_access',
+    });
+    const first = await exchangeCode(origin, issued);
+    expect(first.status).toBe(200);
+    const codeRows = await harness.database.db
+      .select({ grantId: authorizationCodes.grantId })
+      .from(authorizationCodes)
+      .where(eq(authorizationCodes.codeHash, hashOpaqueToken(issued.code)));
+    const grantId = codeRows[0]?.grantId;
+    expect(grantId).toEqual(expect.any(String));
+
+    const replay = await exchangeCode(origin, issued);
+    expect(replay.status).toBe(400);
+
+    const adapter = new OidcAdapter('Grant', {
+      db: harness.database.db,
+      redis: harness.redis,
+      clientSecretPepper: harness.env.clientSecretPepper,
+    });
+    await adapter.upsert(grantId ?? '', {
+      kind: 'Grant',
+      jti: grantId ?? '',
+      accountId: issued.userId,
+      clientId: issued.clientId,
+      openid: { scope: 'openid profile offline_access' },
+    });
+    expect(await adapter.find(grantId ?? '')).toBeUndefined();
+    expect(await harness.redis.get(`oidc:Grant:${grantId}`)).toBeNull();
+
+    const later = await authorizeExistingSession(origin, issued);
+    const laterExchange = await exchangeCode(origin, later);
+    expect(laterExchange.status).toBe(200);
+    const laterTokens = (await laterExchange.json()) as TokenResponse;
+    const laterUserinfo = await fetch(`${origin}/oauth/userinfo`, {
+      headers: { authorization: `Bearer ${laterTokens.access_token}`, ...PROXY_HEADERS },
+    });
+    expect(laterUserinfo.status).toBe(200);
   });
 
   it('revokes issued tokens when a consumed code is replayed after Redis expiry', async () => {
@@ -756,6 +798,30 @@ async function issueCode(
     throw new Error(`authorize did not return a code: ${authorized.status} ${location}`);
   }
   return { code, cookie, userId, sessionId, email, clientId, secret };
+}
+
+async function authorizeExistingSession(origin: string, session: IssuedCode): Promise<IssuedCode> {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: session.clientId,
+    redirect_uri: REDIRECT_URI,
+    scope: 'openid profile offline_access',
+    code_challenge: computeS256CodeChallenge(VERIFIER),
+    code_challenge_method: 'S256',
+    state: 'state-2',
+    nonce: 'nonce-2',
+  });
+  const authorized = await fetch(`${origin}/oauth/authorize?${params.toString()}`, {
+    redirect: 'manual',
+    headers: { cookie: session.cookie, ...PROXY_HEADERS },
+  });
+  const location = authorized.headers.get('location') ?? '';
+  const redirected = new URL(location, REDIRECT_URI);
+  const code = redirected.searchParams.get('code');
+  if (code === null) {
+    throw new Error(`authorize did not return a code: ${authorized.status} ${location}`);
+  }
+  return { ...session, code };
 }
 
 async function exchangeCode(

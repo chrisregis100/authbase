@@ -43,6 +43,9 @@ export class OidcAdapter implements Adapter {
     if (this.#name === 'Client') {
       return;
     }
+    if (this.#name === 'Grant' && (await isGrantRevoked(this.#deps.redis, id))) {
+      return;
+    }
     if (
       typeof payload.grantId === 'string' &&
       GRANTABLE_MODELS.has(this.#name) &&
@@ -86,6 +89,9 @@ export class OidcAdapter implements Adapter {
     }
     if (this.#name === 'Session') {
       return this.#findSession(id);
+    }
+    if (this.#name === 'Grant' && (await isGrantRevoked(this.#deps.redis, id))) {
+      return undefined;
     }
     return this.#restoreJti(await this.#readPayload(this.#storageId(id), id), id);
   }
