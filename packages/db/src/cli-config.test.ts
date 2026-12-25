@@ -94,6 +94,30 @@ describe('resolveCliConfig', () => {
     },
   );
 
+  it.each(['Production', 'prod', 'staging'])(
+    'refuses reset when NODE_ENV is %s, with the production message',
+    (nodeEnv) => {
+      const result = resolveCliConfig(['reset', '--allow-remote'], {
+        DATABASE_URL: LOCAL_URL,
+        NODE_ENV: nodeEnv,
+      });
+
+      expect(refusal(result)).toBe('reset is disabled when NODE_ENV is production.');
+    },
+  );
+
+  it.each([undefined, 'development', 'test'] as const)(
+    'allows reset when NODE_ENV is %s',
+    (nodeEnv) => {
+      const env =
+        nodeEnv === undefined
+          ? { DATABASE_URL: LOCAL_URL }
+          : { DATABASE_URL: LOCAL_URL, NODE_ENV: nodeEnv };
+
+      expect(accepted(resolveCliConfig(['reset'], env)).target).toBe('localhost:5432/authbase');
+    },
+  );
+
   it.each([
     [[], 'Usage'],
     [['seed'], 'Usage'],
@@ -114,6 +138,12 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:${SECRET}@::1:5432/authbase`,
     `postgres://authbase:${SECRET}@localhost:notaport/authbase`,
     `postgres://authbase:${SECRET}@localhost:5432/authbase?sslrootcert=/nonexistent/${SECRET}.pem`,
+    `postgres://authbase:4711/${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:/${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:4711?${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:4711#${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:ab/${SECRET}@localhost:5432/resetprobe`,
+    `postgresql://authbase:4711/${SECRET}@db.example.test/resetprobe?sslmode=require`,
   ])('refuses the invalid DATABASE_URL "%s" without echoing it', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -121,6 +151,37 @@ describe('resolveCliConfig', () => {
       expect(message).not.toContain(SECRET);
       expect(message).not.toContain(url);
     }
+  });
+
+  it.each([
+    `postgres://authbase:4711/${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:/${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:4711?${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:4711#${SECRET}@localhost:5432/resetprobe`,
+    `postgres://authbase:ab/${SECRET}@localhost:5432/resetprobe`,
+    `postgresql://authbase:4711/${SECRET}@db.example.test/resetprobe?sslmode=require`,
+  ])('refuses "%s" when an "@" follows the authority, without echoing the password', (url) => {
+    for (const command of ['migrate', 'reset'] as const) {
+      const message = refusal(resolve(command, url, '--allow-remote'));
+
+      expect(message).toBe(
+        'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.',
+      );
+      expect(message).not.toContain(SECRET);
+      expect(message).not.toContain('4711');
+    }
+  });
+
+  it.each([
+    'postgres://authbase:authbase_dev_password@localhost:5432/authbase',
+    'postgres://authbase:p%2Fa%3Fs%23s%40word@localhost:5432/authbase',
+    'postgres://authbase:p@ss@localhost:5432/authbase',
+    'postgres://authbase:pw@localhost:5432/authbase?sslmode=require&application_name=probe',
+    'postgres://authbase:pw@[::1]:5432/authbase',
+    'postgres:///authbase?host=/var/run/postgresql',
+    'postgresql://localhost/authbase',
+  ])('still accepts the legitimate URL %s', (url) => {
+    expect(accepted(resolve('migrate', url)).target).toBeDefined();
   });
 });
 

@@ -86,14 +86,24 @@ export function resolveCliConfig(
   }
 
   const isProduction = env.NODE_ENV === 'production';
+  const resetAllowed =
+    env.NODE_ENV === undefined || env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
   if (env.DATABASE_URL === undefined && isProduction) {
     return refuse('DATABASE_URL is required when NODE_ENV is production.');
   }
-  if (command === 'reset' && isProduction) {
+  if (command === 'reset' && !resetAllowed) {
     return refuse('reset is disabled when NODE_ENV is production.');
   }
 
   const url = env.DATABASE_URL ?? LOCAL_DEV_DATABASE_URL;
+  // An unencoded "/", "?" or "#" in the password ends the authority early, so
+  // the driver reads the rest of the password as the host, the port or the
+  // database, and the printed target then quotes it. Refuse without quoting.
+  if (/^postgres(?:ql)?:\/\/[^/?#]*[/?#].*@/.test(url)) {
+    return refuse(
+      'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.',
+    );
+  }
   // node-postgres also accepts socket paths, the socket: scheme and relative
   // references. This only narrows what it is given: it designates no target.
   const client = /^postgres(?:ql)?:\/\//.test(url) ? createClient(url, command) : undefined;
