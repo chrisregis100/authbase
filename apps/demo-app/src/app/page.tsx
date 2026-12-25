@@ -13,6 +13,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   access_denied: 'La demande de connexion a été refusée.',
   invalid_grant: 'Le rafraîchissement des jetons a échoué. Reconnectez-vous.',
   callback_failed: 'Le retour AuthBase n’a pas pu être validé.',
+  cross_site_refresh: 'Le rafraîchissement des jetons a été refusé.',
 };
 
 export default async function HomePage({

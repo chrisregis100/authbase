@@ -7,6 +7,12 @@ import type { SessionPayload } from '@authbase/sdk/next';
 import { buildSessionPayload } from './rp-session';
 
 const ROTATION_GRACE_MS = 30_000;
+const LOGOUT_GRACE_MS = 60_000;
+const POST_ROTATION_ERROR_CODES = new Set([
+  'INVALID_TOKEN_RESPONSE',
+  'INVALID_ID_TOKEN',
+  'INVALID_ACCESS_TOKEN',
+]);
 
 export type RefreshOutcome =
   { kind: 'ok'; payload: SessionPayload } | { kind: 'invalid_grant' } | { kind: 'transient' };
@@ -18,15 +24,24 @@ interface CachedRefresh {
 
 const inflight = new Map<string, Promise<RefreshOutcome>>();
 const recentRotations = new Map<string, CachedRefresh>();
+const loggedOutSids = new Map<string, number>();
 
 export async function refreshDemoSession(input: {
   client: AuthBaseClient;
   refreshToken: string;
   user: AuthBaseUserClaims;
 }): Promise<RefreshOutcome> {
+  pruneExpiredState();
+  if (isSessionLoggedOut(input.user.sid)) {
+    return { kind: 'invalid_grant' };
+  }
+
   const key = hashToken(input.refreshToken);
   const cached = readRecentRotation(key);
   if (cached !== undefined) {
+    if (isSessionLoggedOut(cached.user.sid)) {
+      return { kind: 'invalid_grant' };
+    }
     return { kind: 'ok', payload: cached };
   }
 
@@ -44,9 +59,32 @@ export async function refreshDemoSession(input: {
   return work;
 }
 
+export function markSessionLoggedOut(sid: string): void {
+  pruneExpiredState();
+  loggedOutSids.set(sid, Date.now() + LOGOUT_GRACE_MS);
+  for (const [key, cached] of recentRotations) {
+    if (cached.payload.user.sid === sid) {
+      recentRotations.delete(key);
+    }
+  }
+}
+
+export function isSessionLoggedOut(sid: string): boolean {
+  const expiresAtMs = loggedOutSids.get(sid);
+  if (expiresAtMs === undefined) {
+    return false;
+  }
+  if (expiresAtMs <= Date.now()) {
+    loggedOutSids.delete(sid);
+    return false;
+  }
+  return true;
+}
+
 export function resetRefreshStateForTests(): void {
   inflight.clear();
   recentRotations.clear();
+  loggedOutSids.clear();
 }
 
 async function rotateSession(
@@ -62,13 +100,17 @@ async function rotateSession(
     tokens = await input.client.refreshTokens(input.refreshToken);
   } catch (error) {
     const reused = readRecentRotation(key);
-    if (reused !== undefined) {
+    if (reused !== undefined && !isSessionLoggedOut(reused.user.sid)) {
       return { kind: 'ok', payload: reused };
     }
-    if (isInvalidGrant(error)) {
+    if (isInvalidGrant(error) || isPostRotationFailure(error)) {
       return { kind: 'invalid_grant' };
     }
     return { kind: 'transient' };
+  }
+
+  if (isSessionLoggedOut(input.user.sid)) {
+    return { kind: 'invalid_grant' };
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -83,11 +125,16 @@ async function rotateSession(
 
   const payload = buildSessionPayload(tokens, user, nowSec);
   recentRotations.set(key, { payload, expiresAtMs: Date.now() + ROTATION_GRACE_MS });
+  pruneExpiredState();
   return { kind: 'ok', payload };
 }
 
 function isInvalidGrant(error: unknown): boolean {
   return error instanceof AuthBaseError && error.oauthError === 'invalid_grant';
+}
+
+function isPostRotationFailure(error: unknown): boolean {
+  return error instanceof AuthBaseError && POST_ROTATION_ERROR_CODES.has(error.code);
 }
 
 function hashToken(token: string): string {
@@ -104,4 +151,18 @@ function readRecentRotation(key: string): SessionPayload | undefined {
     return undefined;
   }
   return cached.payload;
+}
+
+function pruneExpiredState(): void {
+  const now = Date.now();
+  for (const [key, cached] of recentRotations) {
+    if (cached.expiresAtMs <= now) {
+      recentRotations.delete(key);
+    }
+  }
+  for (const [sid, expiresAtMs] of loggedOutSids) {
+    if (expiresAtMs <= now) {
+      loggedOutSids.delete(sid);
+    }
+  }
 }

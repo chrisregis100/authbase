@@ -2,12 +2,15 @@ import { getServerSession } from '@authbase/sdk/next';
 
 import { getAuthRuntime } from '@/lib/auth';
 import { isCrossSiteRequest, jsonResponse, redirectResponse, requestOrigin } from '@/lib/http';
-import { refreshDemoSession } from '@/lib/refresh-session';
+import { isSessionLoggedOut, refreshDemoSession } from '@/lib/refresh-session';
 import { clearSessionCookies, writeSessionCookies } from '@/lib/rp-session';
 
 export async function POST(request: Request): Promise<Response> {
+  const wantsHtml = (request.headers.get('accept') ?? '').includes('text/html');
+  const origin = requestOrigin(request);
+
   if (isCrossSiteRequest(request)) {
-    return jsonResponse(403, { error: 'cross_site_refresh' });
+    return refreshErrorResponse(wantsHtml, origin, 403, 'cross_site_refresh');
   }
 
   const { client, env } = getAuthRuntime();
@@ -17,10 +20,30 @@ export async function POST(request: Request): Promise<Response> {
     request,
   });
   if (session === null) {
+    if (wantsHtml) {
+      return redirectResponse(new URL('/api/auth/login?returnTo=/dashboard', origin).toString());
+    }
     return jsonResponse(401, { error: 'unauthenticated' });
   }
-  if (session.tokens.refreshToken === undefined) {
-    return jsonResponse(400, { error: 'refresh_token_missing' });
+  if (session.tokens.refreshToken === undefined || isSessionLoggedOut(session.user.sid)) {
+    const cookies = clearSessionCookies({
+      requestUrl: request.url,
+      cookiePrefix: env.cookiePrefix,
+      cookieHeader: request.headers.get('cookie'),
+    });
+    if (wantsHtml) {
+      const home = new URL('/', origin);
+      home.searchParams.set('error', 'invalid_grant');
+      return redirectResponse(home.toString(), cookies);
+    }
+    return jsonResponse(
+      session.tokens.refreshToken === undefined ? 400 : 401,
+      {
+        error:
+          session.tokens.refreshToken === undefined ? 'refresh_token_missing' : 'invalid_grant',
+      },
+      cookies,
+    );
   }
 
   const outcome = await refreshDemoSession({
@@ -28,10 +51,8 @@ export async function POST(request: Request): Promise<Response> {
     refreshToken: session.tokens.refreshToken,
     user: session.user,
   });
-  const accept = request.headers.get('accept') ?? '';
-  const wantsHtml = accept.includes('text/html');
 
-  if (outcome.kind === 'ok') {
+  if (outcome.kind === 'ok' && !isSessionLoggedOut(session.user.sid)) {
     const cookies = writeSessionCookies({
       requestUrl: request.url,
       cookiePrefix: env.cookiePrefix,
@@ -40,7 +61,7 @@ export async function POST(request: Request): Promise<Response> {
       cookieHeader: request.headers.get('cookie'),
     });
     if (wantsHtml) {
-      return redirectResponse(new URL('/dashboard', requestOrigin(request)).toString(), cookies);
+      return redirectResponse(new URL('/dashboard', origin).toString(), cookies);
     }
     return jsonResponse(
       200,
@@ -54,7 +75,7 @@ export async function POST(request: Request): Promise<Response> {
 
   if (outcome.kind === 'transient') {
     if (wantsHtml) {
-      const dashboard = new URL('/dashboard', requestOrigin(request));
+      const dashboard = new URL('/dashboard', origin);
       dashboard.searchParams.set('error', 'refresh_unavailable');
       return redirectResponse(dashboard.toString());
     }
@@ -67,9 +88,23 @@ export async function POST(request: Request): Promise<Response> {
     cookieHeader: request.headers.get('cookie'),
   });
   if (wantsHtml) {
-    const home = new URL('/', requestOrigin(request));
+    const home = new URL('/', origin);
     home.searchParams.set('error', 'invalid_grant');
     return redirectResponse(home.toString(), cookies);
   }
   return jsonResponse(401, { error: 'invalid_grant' }, cookies);
+}
+
+function refreshErrorResponse(
+  wantsHtml: boolean,
+  origin: string,
+  status: number,
+  error: string,
+): Response {
+  if (wantsHtml) {
+    const home = new URL('/', origin);
+    home.searchParams.set('error', error);
+    return redirectResponse(home.toString());
+  }
+  return jsonResponse(status, { error });
 }

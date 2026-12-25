@@ -52,7 +52,11 @@ function loadLocalEnvFiles(): void {
       process.loadEnvFile(filePath);
     }
   }
-  if (process.env.NEXT_DIST_DIR === undefined || process.env.NEXT_DIST_DIR === '') {
+  const isProduction = process.env.NODE_ENV === 'production';
+  if (
+    !isProduction &&
+    (process.env.NEXT_DIST_DIR === undefined || process.env.NEXT_DIST_DIR === '')
+  ) {
     process.env.NEXT_DIST_DIR = process.env.PORT === '3002' ? '.next-3002' : '.next-3001';
   }
 }

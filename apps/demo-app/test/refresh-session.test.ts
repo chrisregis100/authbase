@@ -2,7 +2,11 @@ import { AuthBaseError } from '@authbase/sdk';
 import type { AuthBaseClient, AuthBaseTokens, AuthBaseUserClaims } from '@authbase/sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { refreshDemoSession, resetRefreshStateForTests } from '../src/lib/refresh-session.js';
+import {
+  markSessionLoggedOut,
+  refreshDemoSession,
+  resetRefreshStateForTests,
+} from '../src/lib/refresh-session.js';
 
 const USER: AuthBaseUserClaims = {
   sub: 'user-1',
@@ -46,6 +50,7 @@ function clientStub(overrides: Partial<AuthBaseClient> = {}): AuthBaseClient {
 
 afterEach(() => {
   resetRefreshStateForTests();
+  vi.useRealTimers();
 });
 
 describe('refreshDemoSession', () => {
@@ -126,5 +131,58 @@ describe('refreshDemoSession', () => {
     expect(first).toMatchObject({ kind: 'ok' });
     expect(second).toEqual(first);
     expect(refreshTokens).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the session when refresh rotates the token and ID-token verification fails', async () => {
+    const client = clientStub({
+      refreshTokens: vi
+        .fn()
+        .mockRejectedValue(new AuthBaseError('INVALID_ID_TOKEN', 'ID token verification failed')),
+    });
+
+    await expect(
+      refreshDemoSession({ client, refreshToken: 'refresh-current', user: USER }),
+    ).resolves.toEqual({ kind: 'invalid_grant' });
+  });
+
+  it('does not replay a rotated session after logout', async () => {
+    const refreshTokens = vi.fn().mockResolvedValue(tokens('next'));
+    const client = clientStub({ refreshTokens });
+    await refreshDemoSession({
+      client,
+      refreshToken: 'refresh-current',
+      user: USER,
+    });
+    markSessionLoggedOut(USER.sid);
+
+    await expect(
+      refreshDemoSession({ client, refreshToken: 'refresh-current', user: USER }),
+    ).resolves.toEqual({ kind: 'invalid_grant' });
+    expect(refreshTokens).toHaveBeenCalledTimes(1);
+  });
+
+  it('evicts unused replay entries after the grace window', async () => {
+    vi.useFakeTimers();
+    const refreshTokens = vi.fn().mockResolvedValue(tokens('next'));
+    const client = clientStub({ refreshTokens });
+    await refreshDemoSession({
+      client,
+      refreshToken: 'refresh-current',
+      user: USER,
+    });
+    vi.advanceTimersByTime(30_001);
+    await refreshDemoSession({
+      client,
+      refreshToken: 'refresh-other',
+      user: USER,
+    });
+    await refreshDemoSession({
+      client,
+      refreshToken: 'refresh-current',
+      user: USER,
+    });
+
+    expect(refreshTokens).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 });

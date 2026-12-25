@@ -2,6 +2,7 @@ import { createAuthBaseClient } from '@authbase/sdk';
 import { createAuthBaseNextHandlers } from '@authbase/sdk/next';
 
 import { loadEnv } from '@/config/env';
+import { markSessionLoggedOut } from '@/lib/refresh-session';
 
 const DEMO_SCOPES = ['openid', 'profile', 'email', 'offline_access'] as const;
 
@@ -23,6 +24,11 @@ function createHandlers(prompt?: 'none') {
     authorizationParams: {
       scopes: [...DEMO_SCOPES],
       ...(prompt === undefined ? {} : { prompt }),
+    },
+    onBackchannelLogout: (event) => {
+      if (event.sid !== undefined) {
+        markSessionLoggedOut(event.sid);
+      }
     },
   });
   return { client, env, handlers };
