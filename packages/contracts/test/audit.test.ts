@@ -5,10 +5,17 @@ import {
   AUDIT_EVENT_TYPES,
   AUDIT_METADATA_FORBIDDEN_KEYS,
   AUDIT_OUTCOMES,
+  AUDIT_REDACTED,
+  AUDIT_TRUNCATED,
   AuditLogEntrySchema,
+  ClientIdSchema,
+  KeyIdSchema,
+  RevokeSigningKeyRequestSchema,
+  SCOPES,
   isForbiddenAuditMetadataKey,
   looksLikeSecret,
   parseAuditMetadata,
+  redactSecrets,
 } from '../src/index.js';
 import type { AuditEventMetadata, AuditEventType } from '../src/index.js';
 import { USER_ID } from './fixtures.js';
@@ -126,33 +133,136 @@ const JWT = [
   base64url(JSON.stringify({ sub: USER_ID })),
   base64url('signature-value'),
 ].join('.');
+const BASIC_CREDENTIALS = base64url('demo-app-1:client-password');
+const CLIENT_SECRET = ['ab', 'sec', OPAQUE_TOKEN].join('_');
+const PASSWORD_HASH = `$${['argon2id', 'v=19', 'm=19456,t=2,p=1', 'c2FsdA', 'aGFzaA'].join('$')}`;
+const RESUME_VALUE = base64url('resume');
+const TOTP_SECRET = 'JBSWY3DPEHPK3PXP'.repeat(2);
+const TOTP_URI = `otpauth://totp/AuthBase:ada@example.com?secret=${TOTP_SECRET}`;
 
+/** Label, value, and the part of the value that must never be recorded. */
 const SECRET_VALUES = [
-  ['a JWT (id_token, access_token, logout_token)', JWT],
-  ['an Authorization header', `Bearer ${OPAQUE_TOKEN}`],
-  ['a Basic Authorization header', 'Basic ZGVtby1hcHAtMTpzZWNyZXQ='],
-  ['an opaque 256-bit token (code, refresh_token, code_verifier, session)', OPAQUE_TOKEN],
-  ['a SHA-256 hex digest', 'a'.repeat(64)],
-  ['a client secret', `ab_sec_${OPAQUE_TOKEN}`],
-  ['a password hash', '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA'],
-  ['a TOTP provisioning URI', 'otpauth://totp/AuthBase:ada@example.com?secret=JBSWY3DPEHPK3PXP'],
-  ['a TOTP secret', 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'],
-  ['a TOTP code', '123456'],
-  ['a recovery code', 'A1B2C-D3E4F'],
-  ['a raw cookie', `__Host-authbase_sid=${OPAQUE_TOKEN}; Path=/; HttpOnly`],
+  ['a JWT (id_token, access_token, logout_token)', JWT, JWT],
+  ['an Authorization header', `Bearer ${OPAQUE_TOKEN}`, OPAQUE_TOKEN],
+  ['a Basic Authorization header', `Basic ${BASIC_CREDENTIALS}`, BASIC_CREDENTIALS],
+  [
+    'an opaque 256-bit token (code, refresh_token, code_verifier, session)',
+    OPAQUE_TOKEN,
+    OPAQUE_TOKEN,
+  ],
+  ['a SHA-256 hex digest', 'a'.repeat(64), 'a'.repeat(64)],
+  ['a client secret', CLIENT_SECRET, OPAQUE_TOKEN],
+  ['a password hash', PASSWORD_HASH, 'aGFzaA'],
+  ['a TOTP provisioning URI', TOTP_URI, TOTP_SECRET],
+  ['a TOTP secret', TOTP_SECRET, TOTP_SECRET],
+  ['a TOTP code', '123456', '123456'],
+  ['a recovery code', 'A1B2C-D3E4F', 'A1B2C-D3E4F'],
+  ['a raw session cookie', `__Host-authbase_sid=${OPAQUE_TOKEN}; Path=/; HttpOnly`, OPAQUE_TOKEN],
+  ['a raw resume cookie', `__Secure-authbase_resume=${RESUME_VALUE}.${RESUME_VALUE}`, RESUME_VALUE],
 ] as const;
 
 /** The other shapes are only recognized when they are the whole value. */
-const SECRETS_FOUND_WITHIN_TEXT = [
-  'a JWT (id_token, access_token, logout_token)',
-  'an Authorization header',
+const SECRETS_FOUND_WITHIN_TEXT = SECRET_VALUES.filter(
+  ([label]) => !['a TOTP code', 'a recovery code'].includes(label),
+);
+
+/**
+ * Properties that hold a public identifier AuthBase generates, and the shapes such an identifier
+ * can have: there, and only there, they cannot be told from a secret.
+ */
+const IDENTIFIERS = ['kid'];
+const SHARED_WITH_IDENTIFIERS = [
   'an opaque 256-bit token (code, refresh_token, code_verifier, session)',
   'a SHA-256 hex digest',
-  'a client secret',
-  'a password hash',
-  'a TOTP provisioning URI',
-  'a raw cookie',
-] as const;
+  'a TOTP secret',
+  'a TOTP code',
+  'a recovery code',
+];
+
+/** JWK thumbprint (RFC 7638): SHA-256 in base64url, the very length of an opaque token. */
+const THUMBPRINT = base64url(Uint8Array.from({ length: 32 }, (_, index) => (index * 91 + 5) % 256));
+const ALPHANUMERIC_43 = 'scope0123456789'.repeat(3).slice(0, 43);
+
+/**
+ * Properties whose value is chosen outside AuthBase: by whoever sends the request, or by the
+ * relying party AuthBase calls. `withValue` builds the metadata of the event around a text.
+ */
+const OUTSIDE_VALUES: readonly (readonly [
+  AuditEventType,
+  string,
+  (text: string) => Record<string, unknown>,
+])[] = [
+  [
+    'oidc.authorize_granted',
+    'scopes',
+    (text) => ({ ...validMetadata['oidc.authorize_granted'], scopes: ['openid', text] }),
+  ],
+  [
+    'oidc.authorize_granted',
+    'prompt',
+    (text) => ({ ...validMetadata['oidc.authorize_granted'], prompt: text }),
+  ],
+  ['oidc.authorize_denied', 'scopes', (text) => ({ error: 'invalid_scope', scopes: [text] })],
+  ['oidc.code_exchanged', 'scopes', (text) => ({ scopes: [text], issuedRefreshToken: false })],
+  ['oidc.token_refreshed', 'scopes', (text) => ({ familyId: USER_ID, scopes: [text] })],
+  ['oidc.token_revoked', 'tokenTypeHint', (text) => ({ tokenTypeHint: text })],
+  [
+    'oidc.backchannel_logout_failed',
+    'errorCode',
+    (text) => ({ statusCode: 999, errorCode: text, attempt: 1 }),
+  ],
+  ['consent.granted', 'scopes', (text) => ({ scopes: [text], implicit: false })],
+  [
+    'consent.updated',
+    'addedScopes',
+    (text) => ({ scopes: ['openid', text], addedScopes: [text], implicit: false }),
+  ],
+  ['admin.access_denied', 'path', (text) => ({ path: text, reason: 'insufficient_role' })],
+  [
+    'admin.access_denied',
+    'path segment',
+    (text) => ({ path: `/api/v1/admin/clients/${text}`, reason: 'insufficient_role' }),
+  ],
+  [
+    'admin.jwks_key_revoked',
+    'reason',
+    (text) => ({ ...validMetadata['admin.jwks_key_revoked'], reason: text }),
+  ],
+];
+
+/** Texts a caller can send, beyond the secrets above. */
+const HOSTILE_TEXTS = [
+  '',
+  ' ',
+  ALPHANUMERIC_43,
+  THUMBPRINT,
+  'x'.repeat(10_000),
+  `${'a'.repeat(600)} ${OPAQUE_TOKEN}`,
+  `/admin?next=${OPAQUE_TOKEN}#${OPAQUE_TOKEN}`,
+  'nul\u0000byte',
+  'lone\uD800surrogate',
+  `${'é'.repeat(495)}😀😀😀😀`,
+  'quote " backslash \\ newline \n tab \t',
+  '<script>alert(1)</script>',
+  `x${JWT}`,
+  `${JWT}.${JWT}`,
+  'not_a_token_type',
+];
+
+/** What PostgreSQL `jsonb` refuses in a string: U+0000 and a surrogate without its pair. */
+function isStorable(value: string): boolean {
+  return !value.includes('\u0000') && !/\p{Cs}/u.test(value);
+}
+
+function strings(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return [value];
+  }
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).flatMap(strings);
+  }
+  return [];
+}
 
 describe('audit event catalogue (specification, section 4.4)', () => {
   it('lists exactly the events of the specification', () => {
@@ -219,11 +329,11 @@ describe('audit event catalogue (specification, section 4.4)', () => {
     ['auth.login_failed', { reason: 'wrong_password' }],
     ['auth.account_locked', { failedAttempts: 10 }],
     ['oidc.authorize_denied', { error: 'user entered the password hunter2' }],
-    ['oidc.token_revoked', { tokenTypeHint: 'id_token' }],
     ['account.recovery_codes_regenerated', { count: 8 }],
     ['account.mfa_enabled', { type: 'sms' }],
     ['account.profile_updated', { changedFields: ['role'] }],
-    ['admin.access_denied', { path: '/admin?token=abc', reason: 'insufficient_role' }],
+    ['admin.access_denied', { path: '/admin', reason: 'not_an_admin' }],
+    ['oidc.backchannel_logout_failed', { statusCode: 1000, errorCode: 'ETIMEDOUT', attempt: 1 }],
     ['admin.client_updated', { clientType: 'public', changedFields: ['clientSecret'] }],
     ['admin.client_secret_rotated', { gracePeriodHours: 25 }],
     ['admin.jwks_key_created', { kid: 'k1', algorithm: 'HS256', toStatus: 'next' }],
@@ -277,42 +387,275 @@ describe('secrets cannot enter audit metadata', () => {
     }
   });
 
-  it.each(SECRET_VALUES)('recognizes %s', (_label, value) => {
+  it.each(SECRET_VALUES)('recognizes and redacts %s', (_label, value, secret) => {
     expect(looksLikeSecret(value)).toBe(true);
+    expect(redactSecrets(value)).toContain(AUDIT_REDACTED);
+    expect(redactSecrets(value)).not.toContain(secret);
   });
 
-  it.each(SECRET_VALUES)('rejects %s in the free-text properties', (_label, value) => {
-    const revoked = { ...validMetadata['admin.jwks_key_revoked'], reason: value };
-    expect(() => parseAuditMetadata('admin.jwks_key_revoked', revoked)).toThrow();
+  it.each(SECRETS_FOUND_WITHIN_TEXT)('redacts %s surrounded by text', (_label, value, secret) => {
+    const redacted = redactSecrets(`leaked: ${value} !`);
+    expect(redacted).not.toContain(secret);
+    expect(redacted.startsWith(`leaked: ${AUDIT_REDACTED}`)).toBe(true);
+    expect(redacted.endsWith(' !')).toBe(true);
   });
 
-  it.each(SECRETS_FOUND_WITHIN_TEXT)('rejects %s surrounded by text', (label) => {
-    const value = SECRET_VALUES.find(([candidate]) => candidate === label)?.[1] ?? '';
-    const revoked = { ...validMetadata['admin.jwks_key_revoked'], reason: `leaked: ${value} !` };
-    expect(value).not.toBe('');
-    expect(() => parseAuditMetadata('admin.jwks_key_revoked', revoked)).toThrow();
-  });
+  it.each(SECRET_VALUES)(
+    'never records %s, in any property of any event',
+    (label, value, secret) => {
+      const isFoundWithinText = SECRETS_FOUND_WITHIN_TEXT.some(([found]) => found === label);
+      const candidates = [value, [value], ['openid', value]];
+      for (const event of events) {
+        const schema = AUDIT_EVENT_METADATA_SCHEMAS[event];
+        for (const name of Object.keys(schema.shape)) {
+          if (IDENTIFIERS.includes(name) && SHARED_WITH_IDENTIFIERS.includes(label)) {
+            continue;
+          }
+          for (const candidate of isFoundWithinText
+            ? [...candidates, `leaked: ${value} !`]
+            : candidates) {
+            const result = schema.safeParse({ ...validMetadata[event], [name]: candidate });
+            const recorded = result.success ? JSON.stringify(result.data) : '';
+            expect(recorded, `${event}.${name}`).not.toContain(secret);
+          }
+        }
+      }
+    },
+  );
 
-  it('rejects a secret hidden in a list', () => {
-    const granted = {
-      ...validMetadata['oidc.authorize_granted'],
-      scopes: ['openid', OPAQUE_TOKEN],
-    };
-    expect(() => parseAuditMetadata('oidc.authorize_granted', granted)).toThrow();
-    const failed = { ...validMetadata['oidc.backchannel_logout_failed'], errorCode: `x${JWT}` };
-    expect(() => parseAuditMetadata('oidc.backchannel_logout_failed', failed)).toThrow();
+  it('redacts a JWT whatever precedes it, and each part of a longer token', () => {
+    expect(redactSecrets(`x${JWT}`)).toBe(`x${AUDIT_REDACTED}`);
+    expect(redactSecrets(`${JWT}.${OPAQUE_TOKEN}`)).toBe(`${AUDIT_REDACTED}.${AUDIT_REDACTED}`);
+    expect(redactSecrets(`${OPAQUE_TOKEN}.${OPAQUE_TOKEN}`)).toBe(
+      `${AUDIT_REDACTED}.${AUDIT_REDACTED}`,
+    );
   });
 
   it('keeps ordinary values', () => {
     for (const value of [
       'Suspected compromise of the signing host.',
       'Rotation planifiée du 25 décembre 2026',
+      'Basic hygiene: the key is rotated every 90 days',
+      'Bearer tokens signed by this key were exposed',
+      'Ticket INC-204512, state-reset after the breach',
       USER_ID,
       'key-2026-12',
       '/api/v1/admin/clients/019b54a8-2c3d-7e10-9a4b-8f12c3d4e5f7/rotate-secret',
+      'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+      AUDIT_REDACTED,
+      AUDIT_TRUNCATED,
     ]) {
       expect(looksLikeSecret(value), value).toBe(false);
+      expect(redactSecrets(value)).toBe(value);
     }
+  });
+
+  it('redacts in a time proportional to the length of the text', () => {
+    const units = [
+      'eyJ',
+      'eyJaaaaaaaa.',
+      'basic ',
+      'bearer  ',
+      'authbase_a',
+      'otpauth:/',
+      '$argon',
+    ];
+    const started = performance.now();
+    for (const unit of units) {
+      const text = unit.repeat(Math.ceil(200_000 / unit.length));
+      redactSecrets(text);
+      parseAuditMetadata('admin.access_denied', { path: `/${text}`, reason: 'mfa_required' });
+    }
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('a value chosen outside AuthBase cannot keep an event out of the log', () => {
+  const texts = [...SECRET_VALUES.map(([, value]) => value), ...HOSTILE_TEXTS];
+
+  it.each(OUTSIDE_VALUES)('%s accepts any text as %s', (event, _property, withValue) => {
+    for (const text of texts) {
+      const result = AUDIT_EVENT_METADATA_SCHEMAS[event].safeParse(withValue(text));
+      expect(result.success, JSON.stringify(text.slice(0, 80))).toBe(true);
+    }
+  });
+
+  it.each(OUTSIDE_VALUES)('%s records a storable, bounded %s', (event, _property, withValue) => {
+    for (const text of texts) {
+      const recorded = parseAuditMetadata(event, withValue(text));
+      for (const value of strings(recorded)) {
+        expect(isStorable(value), JSON.stringify(value.slice(0, 80))).toBe(true);
+        expect(value.length).toBeLessThanOrEqual(512);
+      }
+      expect(parseAuditMetadata(event, recorded)).toEqual(recorded);
+    }
+  });
+
+  it('records an authorization refused for a scope of 43 alphanumeric characters', () => {
+    const denied = { error: 'invalid_scope', scopes: ['openid', ALPHANUMERIC_43] };
+    expect(parseAuditMetadata('oidc.authorize_denied', denied)).toEqual({
+      error: 'invalid_scope',
+      scopes: ['openid', AUDIT_REDACTED],
+    });
+  });
+
+  it('records a denied access to a path with a segment of 43 characters', () => {
+    const denied = { path: `/admin/${ALPHANUMERIC_43}/keys`, reason: 'insufficient_role' };
+    expect(parseAuditMetadata('admin.access_denied', denied)).toEqual({
+      path: `/admin/${AUDIT_REDACTED}/keys`,
+      reason: 'insufficient_role',
+    });
+  });
+
+  it('records requested scopes that are not supported, within bounds', () => {
+    const parse = (scopes: string[]) =>
+      parseAuditMetadata('oidc.authorize_denied', { error: 'invalid_scope', scopes }).scopes;
+    expect(parse(['openid', 'unknown:scope', 'https://api.example.com/read'])).toEqual([
+      'openid',
+      'unknown:scope',
+      'https://api.example.com/read',
+    ]);
+    expect(parse(['s'.repeat(129), 'caf\u00E9', 'a"b', '', '123456'])).toEqual(
+      Array.from({ length: 5 }, () => AUDIT_REDACTED),
+    );
+    const many = Array.from({ length: 200 }, (_, index) => `scope:${index}`);
+    expect(parse(many)).toEqual([...many.slice(0, 63), AUDIT_TRUNCATED]);
+    expect(parse(many.slice(0, 64))).toEqual(many.slice(0, 64));
+  });
+
+  it('records the path of a denied access without its query string, within bounds', () => {
+    const parse = (path: string) =>
+      parseAuditMetadata('admin.access_denied', { path, reason: 'insufficient_role' }).path;
+    expect(parse('/admin?token=abc')).toBe('/admin');
+    expect(parse(`/admin/clients#${OPAQUE_TOKEN}`)).toBe('/admin/clients');
+    expect(parse('/admin/with space')).toBe('/admin/with space');
+    const long = parse(`/admin/${'segment/'.repeat(100)}`);
+    expect(long).toHaveLength(512);
+    expect(long.endsWith(AUDIT_TRUNCATED)).toBe(true);
+    expect(isStorable(parse(`/${'é'.repeat(500)}😀😀😀😀😀😀`))).toBe(true);
+  });
+
+  it('records only the prompt values of OpenID Connect', () => {
+    const parse = (prompt: string) =>
+      parseAuditMetadata('oidc.authorize_granted', {
+        ...validMetadata['oidc.authorize_granted'],
+        prompt,
+      }).prompt;
+    expect(parse('login consent')).toBe('login consent');
+    expect(parse(' none ')).toBe('none');
+    expect(parse(`login ${CLIENT_SECRET}`)).toBe(`login ${AUDIT_REDACTED}`);
+    expect(parse('a b c d e f g h')?.split(' ')).toHaveLength(4);
+  });
+
+  it('ignores a token type hint it does not know, as RFC 7009 allows', () => {
+    expect(parseAuditMetadata('oidc.token_revoked', { tokenTypeHint: 'access_token' })).toEqual({
+      tokenTypeHint: 'access_token',
+    });
+    for (const tokenTypeHint of ['id_token', OPAQUE_TOKEN, '']) {
+      const recorded = parseAuditMetadata('oidc.token_revoked', { tokenTypeHint });
+      expect(JSON.stringify(recorded)).toBe('{}');
+    }
+  });
+
+  it('records what a relying party answers to a back-channel logout', () => {
+    const parse = (errorCode: string, statusCode = 502) =>
+      parseAuditMetadata('oidc.backchannel_logout_failed', { statusCode, errorCode, attempt: 2 });
+    for (const errorCode of ['ETIMEDOUT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'HTTP_502']) {
+      expect(parse(errorCode).errorCode).toBe(errorCode);
+    }
+    expect(parse('ERR_SSL_TLSV1_BAD_CERTIFICATE_STATUS_RESPONSE').errorCode).toBe(AUDIT_REDACTED);
+    expect(parse('socket hang up').errorCode).toBe('socket hang up');
+    const cut = parse('connect ECONNREFUSED '.repeat(10)).errorCode;
+    expect(cut).toHaveLength(64);
+    expect(cut.endsWith(AUDIT_TRUNCATED)).toBe(true);
+    expect(parse(`x${JWT}`).errorCode).toBe(`x${AUDIT_REDACTED}`);
+    expect(parse(CLIENT_SECRET).errorCode).toBe(AUDIT_REDACTED);
+    expect(parse('ECONNRESET', 999).statusCode).toBe(999);
+    expect(
+      parseAuditMetadata('oidc.backchannel_logout_sent', { statusCode: 299, attempt: 1 }),
+    ).toEqual({ statusCode: 299, attempt: 1 });
+  });
+
+  it('cuts a free text after redacting it, never through a secret', () => {
+    const parse = (reason: string) =>
+      parseAuditMetadata('admin.jwks_key_revoked', {
+        ...validMetadata['admin.jwks_key_revoked'],
+        reason,
+      }).reason;
+    const cut = parse(`${'a '.repeat(240)}${OPAQUE_TOKEN} ${'b '.repeat(40)}`);
+    expect(cut).toHaveLength(500);
+    expect(cut?.endsWith(AUDIT_TRUNCATED)).toBe(true);
+    expect(cut).not.toContain(OPAQUE_TOKEN.slice(0, 8));
+    expect(parse(`Leaked by ${CLIENT_SECRET}, see ${JWT}.`)).toBe(
+      `Leaked by ${AUDIT_REDACTED}, see ${AUDIT_REDACTED}.`,
+    );
+  });
+
+  it('still throws for a defect of the calling code', () => {
+    for (const [event, metadata] of [
+      ['oidc.authorize_denied', { error: 'invalid_scope', scopes: 'openid profile' }],
+      ['oidc.authorize_denied', { error: 'invalid_scope', scopes: ['openid', 42] }],
+      ['admin.access_denied', { reason: 'insufficient_role' }],
+      ['admin.access_denied', { path: ['/admin'], reason: 'insufficient_role' }],
+      ['admin.jwks_key_revoked', { ...validMetadata['admin.jwks_key_revoked'], reason: 42 }],
+      ['admin.jwks_key_revoked', { ...validMetadata['admin.jwks_key_revoked'], kid: 'a b' }],
+      ['oidc.backchannel_logout_failed', { errorCode: null, attempt: 1 }],
+    ] as const) {
+      expect(() => parseAuditMetadata(event, metadata), JSON.stringify(metadata)).toThrow();
+    }
+  });
+});
+
+describe('public identifiers are recorded as they are', () => {
+  it('keeps a key identifier as long as an opaque token', () => {
+    for (const kid of ['ab_k_20261225_a1B2c3D4e5F6', THUMBPRINT, 'a'.repeat(64), 'k'.repeat(128)]) {
+      expect(KeyIdSchema.parse(kid)).toBe(kid);
+      const created = { kid, algorithm: 'RS256', toStatus: 'next' } as const;
+      expect(parseAuditMetadata('admin.jwks_key_created', created)).toEqual(created);
+    }
+  });
+
+  it('keeps a key identifier shaped like a code, which only counts in a free text', () => {
+    for (const kid of ['123456', 'A1B2C-D3E4F', TOTP_SECRET]) {
+      const created = { kid, algorithm: 'ES256', toStatus: 'next' } as const;
+      expect(parseAuditMetadata('admin.jwks_key_created', created)).toEqual(created);
+    }
+  });
+
+  it('keeps every scope AuthBase supports', () => {
+    const granted = { ...validMetadata['oidc.authorize_granted'], scopes: [...SCOPES] };
+    expect(parseAuditMetadata('oidc.authorize_granted', granted)).toEqual(granted);
+    const consent = { scopes: [...SCOPES], addedScopes: ['offline_access'], implicit: false };
+    expect(parseAuditMetadata('consent.updated', consent)).toEqual(consent);
+  });
+
+  it('accepts a client identifier of any length up to 128', () => {
+    for (const clientId of ['demo-app-1', THUMBPRINT, 'c'.repeat(128)]) {
+      expect(ClientIdSchema.parse(clientId)).toBe(clientId);
+    }
+  });
+
+  it('accepts a revocation reason that quotes a thumbprint, and records the key by its kid', () => {
+    const reason = `Compromised key, thumbprint ${THUMBPRINT}.`;
+    expect(RevokeSigningKeyRequestSchema.parse({ reason })).toEqual({ reason });
+    const revoked = { ...validMetadata['admin.jwks_key_revoked'], kid: THUMBPRINT, reason };
+    expect(parseAuditMetadata('admin.jwks_key_revoked', revoked)).toEqual({
+      ...revoked,
+      reason: `Compromised key, thumbprint ${AUDIT_REDACTED}.`,
+    });
+  });
+
+  it('never refuses a revocation reason for its content', () => {
+    for (const [, value] of SECRET_VALUES) {
+      expect(RevokeSigningKeyRequestSchema.safeParse({ reason: value }).success).toBe(true);
+    }
+  });
+
+  it('still redacts a client secret recorded as an identifier', () => {
+    const created = { kid: CLIENT_SECRET, algorithm: 'RS256', toStatus: 'next' };
+    expect(JSON.stringify(parseAuditMetadata('admin.jwks_key_created', created))).not.toContain(
+      OPAQUE_TOKEN,
+    );
   });
 });
 

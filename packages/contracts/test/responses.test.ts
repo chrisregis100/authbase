@@ -284,15 +284,15 @@ describe('client and key administration rules', () => {
     }
   });
 
-  it('requires a reason to revoke a key, and refuses a secret as the reason', () => {
+  it('requires a reason of 500 characters at most to revoke a key', () => {
     expect(RevokeSigningKeyRequestSchema.safeParse({}).success).toBe(false);
     expect(RevokeSigningKeyRequestSchema.safeParse({ reason: '   ' }).success).toBe(false);
     expect(RevokeSigningKeyRequestSchema.safeParse({ reason: 'a'.repeat(501) }).success).toBe(
       false,
     );
-    expect(
-      RevokeSigningKeyRequestSchema.safeParse({ reason: 'ab_sec_0123456789abcdefghijkl' }).success,
-    ).toBe(false);
+    expect(RevokeSigningKeyRequestSchema.parse({ reason: ` ${'a'.repeat(500)} ` })).toEqual({
+      reason: 'a'.repeat(500),
+    });
   });
 
   it('revokes the other sessions by default', () => {

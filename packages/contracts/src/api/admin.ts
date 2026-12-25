@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-import {
-  AuditEventTypeSchema,
-  AuditLogEntrySchema,
-  AuditOutcomeSchema,
-  looksLikeSecret,
-} from '../audit.js';
+import { AuditEventTypeSchema, AuditLogEntrySchema, AuditOutcomeSchema } from '../audit.js';
 import { PaginationQuerySchema, paginatedResponseSchema } from '../pagination.js';
 import {
   ClientIdSchema,
@@ -246,17 +241,14 @@ export type RotateSigningKeyResponse = z.infer<typeof RotateSigningKeyResponseSc
 export const RevokeSigningKeyParamsSchema = z.strictObject({ kid: KeyIdSchema });
 export type RevokeSigningKeyParams = z.infer<typeof RevokeSigningKeyParamsSchema>;
 
-/** `reason` is recorded in the audit log, hence the refusal of anything shaped like a secret. */
+/**
+ * `reason` is only recorded in the audit log, where `parseAuditMetadata` redacts what looks like
+ * a secret. It is not refused here: an emergency revocation must not fail because its reason
+ * quotes a thumbprint, which has the length of an opaque token.
+ */
 export const RevokeSigningKeyRequestSchema = z
   .strictObject({
-    reason: z
-      .string()
-      .trim()
-      .min(1)
-      .max(REASON_MAX_LENGTH)
-      .refine((reason) => !looksLikeSecret(reason), {
-        error: 'Le motif ne doit contenir aucun secret.',
-      }),
+    reason: z.string().trim().min(1).max(REASON_MAX_LENGTH),
   })
   .meta({ id: 'RevokeSigningKeyRequest' });
 export type RevokeSigningKeyRequest = z.infer<typeof RevokeSigningKeyRequestSchema>;

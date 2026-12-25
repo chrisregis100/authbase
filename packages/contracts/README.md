@@ -101,17 +101,17 @@ differs from what the schemas generate, so a schema change must come with the re
 
 ## Transverse contracts
 
-| Subject      | Exports                                                                                                                               |
-| :----------- | :------------------------------------------------------------------------------------------------------------------------------------ |
-| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                  |
-| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                  |
-| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `looksLikeSecret` |
-| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                  |
-| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                   |
-| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                     |
-| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                            |
-| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                      |
-| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                          |
+| Subject      | Exports                                                                                                                                                                                     |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                                                                        |
+| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                                                                        |
+| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `redactSecrets`, `looksLikeSecret`, `AUDIT_REDACTED`, `AUDIT_TRUNCATED` |
+| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                                                                        |
+| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                                                                         |
+| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                                                                           |
+| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                                                                  |
+| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                                                                            |
+| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                                                                                |
 
 ### Rules a server must apply on top of the schemas
 
@@ -135,18 +135,67 @@ Two rules answer with their own error code, so the request schemas deliberately 
 
 ### Audit metadata
 
-`parseAuditMetadata(eventType, metadata)` must be called before every insert into `audit_logs`.
-Three barriers keep secrets out of `metadata`:
+`parseAuditMetadata(eventType, metadata)` must be called before every insert into `audit_logs`,
+and the object it **returns** is the one to store, never its argument. Three barriers keep secrets
+out of `metadata`:
 
 1. each event has a strict schema, so only the properties of the catalogue are accepted;
 2. a schema that declares a property named like a credential (`AUDIT_METADATA_FORBIDDEN_KEYS`)
    throws when the module loads;
-3. no string value may have the shape of a credential AuthBase issues or stores (JWT, token of 256
-   bits or more, `ab_sec_` secret, Argon2 hash, `Authorization` value, `otpauth://` URI, TOTP
-   secret or code, recovery code).
+3. every string is redacted before it is returned: what has the shape of a credential AuthBase
+   issues or stores is replaced by `[REDACTED]` (`AUDIT_REDACTED`).
 
-The third barrier is a heuristic safety net for the one free-text property (`reason` of the JWKS
-events); the first two are structural.
+The third barrier redacts and never refuses. A refusal would let whoever chooses a string keep an
+event out of the log: an unsupported scope of 43 letters in `oidc.authorize_denied`, a path segment
+of 43 characters in `admin.access_denied`. `parseAuditMetadata` therefore throws for a defect of
+the calling code only (unknown property, wrong type, value outside a closed list), never for the
+content of a string.
+
+What is redacted (`redactSecrets`, `looksLikeSecret`):
+
+| Shape                                                                                         | Where                                                 |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| JWT, `ab_sec_` secret, Argon2 hash, `otpauth://` URI, `Authorization` value, AuthBase cookie  | Every string, anywhere in the text                    |
+| Run of 43 base64url or hexadecimal characters or more (opaque token of 256 bits), TOTP secret | Every string except `kid`, anywhere in the text       |
+| TOTP code, recovery code                                                                      | Every string except `kid`, when it is the whole value |
+
+A number of six digits and a word such as `state-reset` have the shape of a TOTP code and of a
+recovery code: inside a longer text, these two are not recognized.
+
+A JWK thumbprint has the length and the alphabet of an opaque token, and nothing tells them
+apart. It is recorded where the schema says the value is a public identifier (`kid`), and redacted
+in a free text: a revocation `reason` that quotes a thumbprint is accepted by
+`RevokeSigningKeyRequestSchema` and recorded with `[REDACTED]` in its place, next to the `kid` of
+the same event. `client_id` is a column of `audit_logs`, not a `metadata` property.
+
+Properties whose value is chosen outside AuthBase accept any string and bound what they record:
+
+| Property                                     | Chosen by            | Recorded                                                                                                                                                                  |
+| -------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scopes`, `addedScopes` (OIDC and consent)   | Caller of `/oauth/*` | A scope of `SCOPES` as it is; another one if it is a `scope-token` of 128 characters at most that does not look like a secret, `[REDACTED]` otherwise; 64 entries at most |
+| `prompt` (`oidc.authorize_granted`)          | Caller               | `none`, `login`, `consent`, `select_account`; `[REDACTED]` for any other value                                                                                            |
+| `tokenTypeHint` (`oidc.token_revoked`)       | Caller               | `refresh_token` or `access_token`; omitted otherwise, as RFC 7009 lets a server ignore a hint                                                                             |
+| `path` (`admin.access_denied`)               | Caller               | Without query string nor fragment, redacted, 512 characters at most                                                                                                       |
+| `reason` (`admin.jwks_key_*`)                | Administrator        | Redacted, 500 characters at most                                                                                                                                          |
+| `errorCode`, `statusCode` (back-channel, P2) | Relying party        | Redacted, 64 characters at most; any status from 0 to 999                                                                                                                 |
+
+A value that was cut ends with `[TRUNCATED]` (`AUDIT_TRUNCATED`). U+0000 and lone surrogates, which
+PostgreSQL `jsonb` refuses, are replaced by U+FFFD. Every other property is a closed value:
+boolean, count, UUIDv7, member of a list, `kid`.
+
+What the server must do:
+
+- store the returned object, in the same transaction as the mutation it describes;
+- fill a closed property from a closed value: `oidc.authorize_denied.error` is the error AuthBase
+  answers once mapped to the list of section 3.1 (`AUTHORIZE_ERRORS`), never the raw error of the
+  engine; `kid` comes from the `signing_keys` row, never from the request path; `errorCode` is the
+  code of the transport error, never a piece of the response of the relying party;
+- treat a `ZodError` as a defect: answer `500 INTERNAL_ERROR`, roll the mutation back and log the
+  event type and the paths of the issues, without their values. Never catch it to go on without
+  the event;
+- pass no request body, header or token to `metadata`, even though they would come back redacted:
+  the redaction is a safety net, recognized by shape, and a secret AuthBase does not issue (the
+  password of a user) has no shape.
 
 ## Decisions on points the specification leaves open
 
@@ -172,7 +221,7 @@ the choice below applies until the specification is amended.
 | 15  | `KEY_ROTATION_CONFLICT` mentions an emergency flag the payload lacks; no code for an unknown `kid`  | No flag; an unknown `kid` answers `KEY_ROTATION_CONFLICT`                                                                                          |
 | 16  | `CLIENT_DISABLED` is tied to no `/api/v1` endpoint                                                  | Declared on the interaction endpoints                                                                                                              |
 | 17  | `FR-AUTH-07` lists `429` for `reset-password`; section 6.3 has no bucket for it                     | `RATE_LIMITED` declared; the threshold is to be specified                                                                                          |
-| 18  | Untyped audit fields (`reason`, `changedFields`, `error`, `scope`)                                  | Closed lists, see `src/audit.ts`                                                                                                                   |
+| 18  | Untyped audit fields (`reason`, `changedFields`, `error`, `scope`)                                  | Closed lists, see `src/audit.ts`; the `reason` of a JWKS event is a free text                                                                      |
 | 19  | Description text of a requested scope                                                               | `requestedScopes[].description` is a free string the server fills                                                                                  |
 | 20  | `amr` and `acr` in the `id_token`: always (3.3) or conditional (3.2)                                | Optional                                                                                                                                           |
 | 21  | `requestId`                                                                                         | Non-empty string; a UUIDv7 when AuthBase generates it                                                                                              |
@@ -184,6 +233,7 @@ the choice below applies until the specification is amended.
 
 `pnpm --filter @authbase/contracts test` covers, among others: the rejection of unknown properties
 on every request schema at every depth, the bounds of the password policy, the redirect URI
-rejection cases and exact matching, the exclusion of secrets from audit metadata, the error table,
+rejection cases and exact matching, the redaction of secrets in audit metadata and the fact that no
+caller-chosen value can fail an audit event, the error table,
 the endpoint inventory against section 4.1, the OpenAPI document, and the absence of any Node.js
 dependency in the root entry.
