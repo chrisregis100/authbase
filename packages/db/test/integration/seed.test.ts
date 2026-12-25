@@ -135,15 +135,21 @@ describe('development seed', () => {
         clientType: 'confidential',
         isFirstParty: false,
         requireConsent: true,
-        redirectUris: ['http://localhost:3001/api/auth/callback'],
-        postLogoutRedirectUris: ['http://localhost:3001'],
+        redirectUris: [
+          'http://localhost:3001/api/auth/callback',
+          'http://127.0.0.1:3001/api/auth/callback',
+        ],
+        postLogoutRedirectUris: ['http://localhost:3001', 'http://127.0.0.1:3001'],
       });
       expect(demo2).toMatchObject({
         clientType: 'confidential',
         isFirstParty: true,
         requireConsent: false,
-        redirectUris: ['http://localhost:3002/api/auth/callback'],
-        postLogoutRedirectUris: ['http://localhost:3002'],
+        redirectUris: [
+          'http://localhost:3002/api/auth/callback',
+          'http://127.0.0.1:3002/api/auth/callback',
+        ],
+        postLogoutRedirectUris: ['http://localhost:3002', 'http://127.0.0.1:3002'],
       });
       expect(
         verifyClientSecret(
