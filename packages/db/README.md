@@ -19,6 +19,10 @@ pnpm db:reset     # drop everything, then apply all migrations
 
 `seed` and `reset` run only when `NODE_ENV` is absent, `development` or `test`.
 
+From migration `0001_audit_logs_append_only`, `UPDATE` and `DELETE` on `audit_logs` raise
+`audit_logs is append-only`. `TRUNCATE` remains available so test databases can empty the
+table; a production application role must hold only `INSERT` and `SELECT` on `audit_logs`.
+
 ## Development seed
 
 `pnpm db:seed` is replayable: a second run leaves the existing rows in place. It inserts:

@@ -17,7 +17,8 @@ export type ViolationKind = keyof typeof SQLSTATE;
 
 /**
  * Connects the current test file to the migrated test database and empties
- * every table before each test.
+ * every table before each test. `TRUNCATE` is required: from migration 0001,
+ * `DELETE` on `audit_logs` is rejected by the append-only trigger.
  */
 export function useDatabase(): Database {
   const connection = createDatabase(inject('databaseUrl'), { maxConnections: 2 });
@@ -39,6 +40,7 @@ export function useDatabase(): Database {
 interface PostgresError {
   code: string;
   constraint?: string;
+  message: string;
 }
 
 function isPostgresError(value: unknown): value is PostgresError {
@@ -47,6 +49,8 @@ function isPostgresError(value: unknown): value is PostgresError {
     value !== null &&
     'code' in value &&
     typeof value.code === 'string' &&
+    'message' in value &&
+    typeof value.message === 'string' &&
     'severity' in value
   );
 }
@@ -87,4 +91,21 @@ export async function expectViolation(
   if (constraint !== undefined) {
     expect(postgresError?.constraint).toBe(constraint);
   }
+}
+
+const APPEND_ONLY_MESSAGE = /audit_logs is append-only: (UPDATE|DELETE) is not allowed/;
+
+/** Asserts that the audit_logs append-only trigger rejects the statement. */
+export async function expectAppendOnlyViolation(
+  operation: PromiseLike<unknown>,
+  operationName: 'UPDATE' | 'DELETE',
+): Promise<void> {
+  const error = await rejectionOf(operation);
+  expect(error, 'the statement was accepted by PostgreSQL').toBeDefined();
+
+  const postgresError = findPostgresError(error);
+  expect(postgresError, `not a PostgreSQL error: ${String(error)}`).toBeDefined();
+  expect(postgresError?.code).toBe('P0001');
+  expect(postgresError?.message).toMatch(APPEND_ONLY_MESSAGE);
+  expect(postgresError?.message).toContain(`${operationName} is not allowed`);
 }
