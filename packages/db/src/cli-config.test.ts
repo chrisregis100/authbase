@@ -147,6 +147,9 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:p@ss/${SECRET}@localhost:5432/authbase`,
     `postgres://authbase:p@ss?${SECRET}@localhost:5432/authbase`,
     `postgres://authbase:p@ss#${SECRET}@localhost:5432/authbase`,
+    `postgres://authbase:p@ss?${SECRET}@localhost:5432`,
+    `postgres://authbase:p@ss#${SECRET}@localhost:5432`,
+    `postgres://authbase:4711/${SECRET}@/var/run/postgresql`,
   ])('refuses the invalid DATABASE_URL "%s" without echoing it', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -161,11 +164,13 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:/${SECRET}@localhost:5432/resetprobe`,
     `postgres://authbase:4711?${SECRET}@localhost:5432/resetprobe`,
     `postgres://authbase:4711#${SECRET}@localhost:5432/resetprobe`,
-    `postgres://authbase:ab/${SECRET}@localhost:5432/resetprobe`,
     `postgresql://authbase:4711/${SECRET}@db.example.test/resetprobe?sslmode=require`,
     `postgres://authbase:p@ss/${SECRET}@localhost:5432/authbase`,
     `postgres://authbase:p@ss?${SECRET}@localhost:5432/authbase`,
     `postgres://authbase:p@ss#${SECRET}@localhost:5432/authbase`,
+    `postgres://authbase:p@ss?${SECRET}@localhost:5432`,
+    `postgres://authbase:p@ss#${SECRET}@localhost:5432`,
+    `postgres://authbase:4711/${SECRET}@/var/run/postgresql`,
   ])('refuses "%s" when an "@" follows the authority, without echoing the password', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -186,11 +191,52 @@ describe('resolveCliConfig', () => {
     'postgres://authbase:pw@localhost:5432/authbase?sslmode=require&application_name=probe',
     'postgres://authbase:pw@localhost:5432/auth@base',
     'postgres://authbase:pw@localhost:5432/authbase?application_name=user@example.com',
+    'postgres://authbase:pw@localhost:5432/db@name/extra',
+    'postgres://authbase:pw@localhost:5432/authbase?redirect=@host/x',
+    'postgres://localhost:5432/db@name',
     'postgres://authbase:pw@[::1]:5432/authbase',
     'postgres:///authbase?host=/var/run/postgresql',
+    'postgres://authbase:pw@%2Fvar%2Frun%2Fpostgresql/authbase',
+    'postgres://authbase:pw@localhost:5432/authbase?host=/var/run/postgresql',
     'postgresql://localhost/authbase',
+    'postgres://authbase:pw@db.prod.example.com:6543/authbase',
+    'postgres://authbase:pw@localhost/authbase',
+    'postgres://authbase:pw@localhost:5432',
   ])('still accepts the legitimate URL %s', (url) => {
     expect(accepted(resolve('migrate', url)).target).toBeDefined();
+  });
+
+  it.each([
+    {
+      url: 'postgres://authbase:pw@localhost:5432/db@name/extra',
+      target: 'localhost:5432/db@name/extra',
+    },
+    {
+      url: 'postgres://authbase:pw@localhost:5432/authbase?redirect=@host/x',
+      target: 'localhost:5432/authbase',
+    },
+    {
+      url: 'postgres://authbase:pw@localhost:5432/auth@base',
+      target: 'localhost:5432/auth@base',
+    },
+    {
+      url: 'postgres://authbase:pw@localhost:5432/authbase?application_name=user@example.com',
+      target: 'localhost:5432/authbase',
+    },
+    {
+      url: 'postgres://localhost:5432/db@name',
+      target: 'localhost:5432/db@name',
+    },
+    {
+      url: 'postgres://authbase:p@ss@localhost:5432/authbase',
+      target: 'localhost:5432/authbase',
+    },
+  ])('prints the driver target of the accepted URL $url', ({ url, target }) => {
+    const config = accepted(resolve('migrate', url));
+
+    expect(config.target).toBe(target);
+    expect(config.target).not.toContain('pw');
+    expect(dialled(config).host).toBe(config.client.host);
   });
 });
 

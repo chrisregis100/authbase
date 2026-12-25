@@ -35,98 +35,241 @@ function isCommand(value: string | undefined): value is CliCommand {
 
 const DATABASE_URL_SCHEME = /^postgres(?:ql)?:\/\//;
 
-function isHostChar(character: string): boolean {
+const PASSWORD_LEAK_MESSAGE =
+  'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.';
+
+const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+
+interface UrlParts {
+  rest: string;
+  authority: string;
+  tail: string;
+}
+
+function splitUrl(url: string): UrlParts | undefined {
+  const scheme = DATABASE_URL_SCHEME.exec(url);
+  if (scheme === null) {
+    return undefined;
+  }
+  const rest = url.slice(scheme[0].length);
+  let end = rest.length;
+  for (let index = 0; index < rest.length; index += 1) {
+    const character = rest[index];
+    if (character === '/' || character === '?' || character === '#') {
+      end = index;
+      break;
+    }
+  }
+  return { rest, authority: rest.slice(0, end), tail: rest.slice(end) };
+}
+
+function decodePart(value: string): string | undefined {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Host spelling without an optional `:port`, keeping IPv6 brackets. */
+function hostWithoutPort(text: string): string {
+  if (text.startsWith('[')) {
+    const close = text.indexOf(']');
+    return close === -1 ? text : text.slice(0, close + 1);
+  }
+  const colon = text.indexOf(':');
+  return colon === -1 ? text : text.slice(0, colon);
+}
+
+function stripIpv6Brackets(host: string): string {
+  if (host.startsWith('[') && host.endsWith(']') && host.length >= 2) {
+    return host.slice(1, -1);
+  }
+  return host;
+}
+
+function decodedHost(raw: string): string | undefined {
+  const decoded = decodePart(raw);
+  return decoded === undefined ? undefined : stripIpv6Brackets(decoded);
+}
+
+function queryOf(rest: string): string | undefined {
+  const hash = rest.indexOf('#');
+  const beforeHash = hash === -1 ? rest : rest.slice(0, hash);
+  const mark = beforeHash.indexOf('?');
+  return mark === -1 ? undefined : beforeHash.slice(mark + 1);
+}
+
+function queryHasHostParam(rest: string): boolean {
+  const query = queryOf(rest);
+  if (query === undefined) {
+    return false;
+  }
+  for (const segment of query.split('&')) {
+    const equals = segment.indexOf('=');
+    const rawKey = equals === -1 ? segment : segment.slice(0, equals);
+    const key = decodePart(rawKey) ?? rawKey;
+    if (key === 'host') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function looksLikeHost(value: string): boolean {
+  const bare = stripIpv6Brackets(value);
   return (
-    character !== ':' &&
-    character !== '/' &&
-    character !== '?' &&
-    character !== '#' &&
-    character !== '@' &&
-    character !== '['
+    bare === 'localhost' ||
+    (value.startsWith('[') && value.endsWith(']') && value.length > 2) ||
+    IPV4.test(bare) ||
+    bare.includes('.')
   );
 }
 
-/** Length of a host at `start`: `[...]`, or a run without `: / ? # @ [`. */
-function hostLength(text: string, start: number): number {
-  if (start >= text.length) {
-    return 0;
+/** Host token at the start of `text`: `[...]`, or a run until `: / ? # @`. */
+function leadingHost(text: string): string | undefined {
+  if (text.startsWith('[')) {
+    const close = text.indexOf(']');
+    return close <= 1 ? undefined : text.slice(0, close + 1);
   }
-  if (text[start] === '[') {
-    const close = text.indexOf(']', start + 1);
-    return close === -1 || close === start + 1 ? 0 : close - start + 1;
-  }
-  let index = start;
-  while (index < text.length && isHostChar(text[index] ?? '')) {
+  let index = 0;
+  while (index < text.length) {
+    const character = text[index] ?? '';
+    if (
+      character === ':' ||
+      character === '/' ||
+      character === '?' ||
+      character === '#' ||
+      character === '@'
+    ) {
+      break;
+    }
     index += 1;
   }
-  return index - start;
+  return index === 0 ? undefined : text.slice(0, index);
 }
 
-/** Length of an optional `:digits` port at `start`. */
-function optionalPortLength(text: string, start: number): number {
-  if (text[start] !== ':') {
-    return 0;
+function hostDiffers(candidate: string, clientHost: string): boolean {
+  const decoded = decodedHost(candidate);
+  if (decoded === undefined) {
+    return true;
   }
-  let index = start + 1;
-  while (index < text.length && (text[index] ?? '') >= '0' && (text[index] ?? '') <= '9') {
-    index += 1;
-  }
-  return index === start + 1 ? 0 : index - start;
-}
-
-function matchHostPort(text: string, at: number): number | undefined {
-  if (text[at] !== '@') {
-    return undefined;
-  }
-  const host = hostLength(text, at + 1);
-  if (host === 0) {
-    return undefined;
-  }
-  return at + 1 + host + optionalPortLength(text, at + 1 + host);
+  return decoded !== clientHost && candidate !== clientHost;
 }
 
 /**
- * Index of the `@` that starts the host. Prefer the last `@host[:port]/`;
- * otherwise an `@host` or `@host:port` at the end of the part before `?` or `#`.
+ * True when `text` has an `@` followed by `/`, or by a host-looking token
+ * other than `clientHost`.
  */
-function hostDelimiterIndex(rest: string): number | undefined {
-  for (let index = rest.length - 1; index >= 0; index -= 1) {
-    const end = matchHostPort(rest, index);
-    if (end !== undefined && rest[end] === '/') {
-      return index;
+function atHidesAnotherHost(text: string, clientHost: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] !== '@') {
+      continue;
+    }
+    const after = text.slice(index + 1);
+    if (after.startsWith('/')) {
+      return true;
+    }
+    const candidate = leadingHost(after);
+    if (candidate !== undefined && looksLikeHost(candidate) && hostDiffers(candidate, clientHost)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function emptyHostMatchesClient(clientHost: string): boolean {
+  if (clientHost === 'localhost' || clientHost.startsWith('/')) {
+    return true;
+  }
+  // An omitted host is filled from PGHOST; that is not a leak.
+  const pgHost = process.env.PGHOST;
+  return pgHost !== undefined && pgHost !== '' && clientHost === pgHost;
+}
+
+function isIpv6Host(host: string): boolean {
+  return host.includes(':');
+}
+
+function writtenHostAgrees(rawHost: string, clientHost: string): boolean {
+  if (rawHost === '') {
+    return emptyHostMatchesClient(clientHost);
+  }
+  const decoded = decodedHost(rawHost);
+  if (decoded === undefined) {
+    return false;
+  }
+  if (decoded === clientHost) {
+    return true;
+  }
+  // node-postgres canonicalizes IPv6 (`::ffff:127.0.0.1` → `::ffff:7f00:1`).
+  return isIpv6Host(decoded) && isIpv6Host(clientHost);
+}
+
+function authorityHostRaw(authority: string): string {
+  const at = authority.lastIndexOf('@');
+  const hostPort = at === -1 ? authority : authority.slice(at + 1);
+  return hostWithoutPort(hostPort);
+}
+
+/**
+ * True when an unencoded "/", "?" or "#" ended the authority early, so the
+ * driver read the rest of the password as host, port, database or query.
+ * The decision uses the host and database of `client`, not a second URL parser.
+ */
+function passwordLeaksPastAuthority(url: string, client: pg.Client): boolean {
+  const parts = splitUrl(url);
+  if (parts === undefined) {
+    return false;
+  }
+  const { rest, authority, tail } = parts;
+  const hostOverridden = queryHasHostParam(rest);
+  const clientHost = client.host;
+
+  if (authority.includes('@') && !hostOverridden) {
+    if (!writtenHostAgrees(authorityHostRaw(authority), clientHost)) {
+      return true;
     }
   }
 
-  const cut = rest.search(/[?#]/);
-  const beforeQuery = cut === -1 ? rest : rest.slice(0, cut);
-  const lastAt = beforeQuery.lastIndexOf('@');
-  if (lastAt === -1) {
-    return undefined;
+  const database = client.database;
+  if (database !== undefined && atHidesAnotherHost(database, clientHost)) {
+    return true;
   }
-  const end = matchHostPort(beforeQuery, lastAt);
-  return end === beforeQuery.length ? lastAt : undefined;
-}
 
-/**
- * True when an unencoded "/", "?" or "#" sits before the host delimiter, so
- * the driver would read the rest of the password as host, port or database.
- * An "@" that appears only in the database name or the query is left alone.
- * A URL with no "@" is not refused for this reason.
- */
-function passwordLeaksPastAuthority(url: string): boolean {
-  const scheme = DATABASE_URL_SCHEME.exec(url);
-  if (scheme === null) {
-    return false;
+  if (tail.startsWith('?') || tail.startsWith('#')) {
+    const body = tail.slice(1);
+    const segments = tail.startsWith('?') ? body.split('&') : [body];
+    for (const segment of segments) {
+      const equals = segment.indexOf('=');
+      const limit = equals === -1 ? segment.length : equals;
+      for (let index = 0; index < limit; index += 1) {
+        if (segment[index] !== '@') {
+          continue;
+        }
+        const after = segment.slice(index + 1);
+        if (after.startsWith('/')) {
+          return true;
+        }
+        const candidate = leadingHost(after);
+        if (
+          candidate !== undefined &&
+          looksLikeHost(candidate) &&
+          hostDiffers(candidate, clientHost)
+        ) {
+          return true;
+        }
+      }
+    }
   }
-  const rest = url.slice(scheme[0].length);
-  if (!rest.includes('@')) {
-    return false;
+
+  if (!authority.includes('@') && rest.includes('@') && !hostOverridden) {
+    if (!writtenHostAgrees(authorityHostRaw(authority), clientHost)) {
+      return true;
+    }
   }
-  const delimiter = hostDelimiterIndex(rest);
-  if (delimiter === undefined) {
-    return false;
-  }
-  return /[/?#]/.test(rest.slice(0, delimiter));
+
+  return false;
 }
 
 function createClient(url: string, command: CliCommand): pg.Client | undefined {
@@ -192,19 +335,18 @@ export function resolveCliConfig(
   }
 
   const url = env.DATABASE_URL ?? LOCAL_DEV_DATABASE_URL;
+  // node-postgres also accepts socket paths, the socket: scheme and relative
+  // references. This only narrows what it is given: it designates no target.
+  const client = DATABASE_URL_SCHEME.test(url) ? createClient(url, command) : undefined;
+  if (client === undefined) {
+    return refuse('DATABASE_URL must be a valid postgres:// or postgresql:// connection URL.');
+  }
   // An unencoded "/", "?" or "#" in the password ends the authority early, so
   // the driver reads the rest of the password as the host, the port or the
   // database, and the printed target then quotes it. Refuse without quoting.
-  if (passwordLeaksPastAuthority(url)) {
-    return refuse(
-      'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.',
-    );
-  }
-  // node-postgres also accepts socket paths, the socket: scheme and relative
-  // references. This only narrows what it is given: it designates no target.
-  const client = /^postgres(?:ql)?:\/\//.test(url) ? createClient(url, command) : undefined;
-  if (client === undefined) {
-    return refuse('DATABASE_URL must be a valid postgres:// or postgresql:// connection URL.');
+  // The client is built first so the guard can read the host it resolved.
+  if (passwordLeaksPastAuthority(url, client)) {
+    return refuse(PASSWORD_LEAK_MESSAGE);
   }
 
   const target = describeTarget(client);
