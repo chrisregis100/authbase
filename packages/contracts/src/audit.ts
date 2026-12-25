@@ -364,12 +364,21 @@ const TokenTypeHintSchema = z.enum(['refresh_token', 'access_token']).optional()
 
 const PATH_MAX_LENGTH = 512;
 
+const PERCENT_ESCAPES = /(?:%[0-9A-Fa-f]{2})+/g;
+const ASCII_PERCENT_ESCAPE = /%[0-7][0-9A-Fa-f]/g;
+
+/**
+ * Decodes what can be decoded: an escape that is not valid UTF-8 stays as it is, and does not
+ * keep the ASCII escapes around it from being decoded.
+ */
 function percentDecoded(path: string): string {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
+  return path.replace(PERCENT_ESCAPES, (escapes) => {
+    try {
+      return decodeURIComponent(escapes);
+    } catch {
+      return escapes.replace(ASCII_PERCENT_ESCAPE, (escape) => decodeURIComponent(escape));
+    }
+  });
 }
 
 /**

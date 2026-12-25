@@ -909,6 +909,7 @@ describe('secrets cannot enter audit metadata', () => {
       'authorization: ',
       'abcd ',
       'abcdefgh-',
+      '%FF%41',
       '%3',
       '.',
       '"',
@@ -1008,6 +1009,13 @@ describe('a value chosen outside AuthBase cannot keep an event out of the log', 
     }
     expect(parse(`/admin/${RECOVERY_CODE.replace('-', '%20')}/keys`)).toBe(redactedSegment);
     expect(parse(`/admin/${grouped(TOTP_SECRET, 4, '%20')}/keys`)).toBe(redactedSegment);
+    // An escape that cannot be decoded does not protect the rest of the path.
+    expect(parse(`/%zz/%FF/admin/${RECOVERY_CODE.replace('-', '%20')}/keys`)).toBe(
+      `/%zz/%FF/admin/${AUDIT_REDACTED}/keys`,
+    );
+    expect(parse(`/admin/%FF%20${grouped(TOTP_SECRET, 4, '%20')}`)).toBe(
+      `/admin/%FF ${AUDIT_REDACTED}`,
+    );
     expect(parse(`/admin/${encodeURIComponent(TOTP_URI)}`)).toBe(`/admin/${AUDIT_REDACTED}`);
     expect(parse(`/admin/${encodeURIComponent(PASSWORD_HASH)}`)).toBe(`/admin/${AUDIT_REDACTED}`);
     expect(parse(`/admin/${fullwidth(CLIENT_SECRET)}/keys`)).toBe(redactedSegment);
