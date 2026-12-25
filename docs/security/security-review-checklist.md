@@ -156,6 +156,7 @@ package sans route, elles sont **S.O.**
 | B3  | `audit_logs` en ajout seul : aucune clé étrangère n'en part ; aucune requête `UPDATE` ni `DELETE` dans le code ; à partir de la Phase 1, un déclencheur `BEFORE UPDATE OR DELETE` lève une erreur. Le rôle restreint se vérifie au déploiement (L1).                                                                                                                                                                                                           | T-09       |
 | B4  | Migration additive, rejouable sur base vierge (`migrate`, `seed`, `reset`) ; aucune perte de données sans ADR.                                                                                                                                                                                                                                                                                                                                                 | —          |
 | B5  | Le jeu de données de développement ne contient aucun secret réutilisable en production.                                                                                                                                                                                                                                                                                                                                                                        | I-12       |
+| B6  | Aucune contrainte ni requête ne suppose qu'un horodatage écrit par `now()` est antérieur ou égal à `now()` : `timestamptz(3)` arrondit au plus proche, une valeur stockée peut dépasser l'horloge d'au plus 0,5 ms (ADR-0003, A3).                                                                                                                                                                                                                             | —          |
 
 ## Coutures entre packages
 
@@ -190,6 +191,7 @@ seul (ADR-0003).
 | L2  | Le reverse proxy est le seul point d'entrée de `apps/idp-api` et de `apps/web` ; il écrase les en-têtes `X-Forwarded-*` reçus du client.                                                                                                                                  | S-10       |
 | L3  | Aucun sous-domaine frère de l'origine d'AuthBase n'est confié à un tiers ni ne sert de contenu non maîtrisé : il pourrait poser un cookie `__Secure-` avec `Domain` (H9).                                                                                                 | T-12       |
 | L4  | Un changement de `ARGON2_MEMORY_COST_KIB` dans un environnement qui détient des comptes est consigné, avec le nombre de comptes par coût : la connexion exécute une vérification par coût en usage jusqu'à la réécriture du dernier hash à l'ancien coût (ADR-0003, A25). | I-01, D-01 |
+| L5  | `NODE_ENV=production` est défini partout où la base détient des données réelles : c'est ce qui désactive `db:reset`. Le rôle applicatif n'est propriétaire ni du schéma `public` ni de ses tables.                                                                        | T-09       |
 
 ## Verdict
 
