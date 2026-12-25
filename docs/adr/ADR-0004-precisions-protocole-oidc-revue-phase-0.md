@@ -1,14 +1,14 @@
 # ADR-0004 — Précisions du protocole OIDC : audience, erreurs d'autorisation, interaction interrompue, garde de reprise
 
-| Champ         | Valeur                                                                                                                                                                            |
-| :------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée. E10 corrige la borne du risque accepté avec E3. |
-| Date          | 25 décembre 2026                                                                                                                                                                  |
-| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                        |
-| Concerne      | `apps/idp-api`, `apps/web`, `packages/contracts`, `packages/sdk`                                                                                                                  |
-| Version lue   | `oidc-provider` 9.16.3 (sources du paquet npm, et exécution du moteur)                                                                                                            |
-| Spécification | Amendements A13 à A22, à appliquer à la version 1.1.0 avec ceux de l'[ADR-0003](./ADR-0003-durcissement-schema-et-invariants-revue-phase-0.md) ; révision `MINOR`                 |
-| Prolonge      | [ADR-0001](./ADR-0001-moteur-oidc-node-oidc-provider.md) : écarts E6 à E10, à la suite de E1 à E5                                                                                 |
+| Champ         | Valeur                                                                                                                                                                                                                                                                                                                                       |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée. E10 corrige la borne du risque accepté avec E3. A31 aligne le moteur sur la spécification pour `openid` et `response_mode=fragment` : décidé par Régis KIKI le 25 décembre 2026.                           |
+| Date          | 25 décembre 2026                                                                                                                                                                                                                                                                                                                             |
+| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                                                                                                                   |
+| Concerne      | `apps/idp-api`, `apps/web`, `packages/contracts`, `packages/sdk`                                                                                                                                                                                                                                                                             |
+| Version lue   | `oidc-provider` 9.16.3 (sources du paquet npm, et exécution du moteur)                                                                                                                                                                                                                                                                       |
+| Spécification | Amendements A13 à A22, à appliquer à la version 1.1.0 avec ceux de l'[ADR-0003](./ADR-0003-durcissement-schema-et-invariants-revue-phase-0.md) ; révision `MINOR`. Amendement A31 ([révision pré-Phase 1](#révision-du-25-décembre-2026--openid-et-response_mode)), à appliquer à la version 1.6.0, soit 1.7.0 avec A29 et A30 de l'ADR-0003 |
+| Prolonge      | [ADR-0001](./ADR-0001-moteur-oidc-node-oidc-provider.md) : écarts E6 à E10, à la suite de E1 à E5                                                                                                                                                                                                                                            |
 
 ## Contexte
 
@@ -315,16 +315,36 @@ Remplacer « `aud` exact (`clientId` pour `id_token` et `logout_token`) » par :
 
 ### Points laissés ouverts
 
-- **Scope `openid` (constat 12).** Le moteur accepte une demande sans `openid` et ignore un scope
-  inconnu, alors que la section 3.1 rend `openid` obligatoire. Recommandation : refuser la demande sans `openid` avec
-  `invalid_scope`, ce que E6 rend cohérent puisqu'un jeton sans `openid` est refusé par
-  `/oauth/userinfo`. Le moyen de le faire dans le moteur n'a pas été essayé ; à trancher avant
-  l'implémentation de `apps/idp-api/src/oidc/**`, comme tout nouvel écart (ADR-0001).
-- **`response_mode=fragment`.** Le moteur l'accepte pour le flux `code` et poursuit vers la
-  connexion, ce que la spécification ne mentionne pas. Sans effet connu sur la sécurité du flux
-  `code` avec PKCE ; à trancher avec le point précédent.
 - **Volume d'audit.** Chaque demande d'autorisation invalide écrit un événement : la limite
   `rl:oauth_authorize:ip` doit s'appliquer avant l'écriture (modèle de menaces, D-09).
+
+Le scope `openid` et `response_mode=fragment` ont été tranchés par Régis KIKI le 25 décembre 2026
+(amendement A31, spécification 1.7.0) ; voir la révision ci-dessous.
+
+## Révision du 25 décembre 2026 — `openid` et `response_mode`
+
+Le moteur 9.16.3 laissait passer une demande sans `openid` et acceptait `response_mode=fragment`
+pour le flux `code` (constat 12 et points alors ouverts). La section 3.1 exige `openid` et décrit
+la réponse de succès en query.
+
+Décision : aligner le moteur sur la spécification.
+
+1. Une demande dont `scope` ne contient pas `openid` est refusée avec `invalid_scope`, sans
+   interaction.
+2. `response_mode=fragment` est refusé avec `unsupported_response_mode`.
+3. Query est le seul mode de succès. La découverte annonce `response_modes_supported: ["query"]`.
+4. Un scope inconnu hors de cette décision n'est pas retranché ici : le constat 12 reste vrai
+   pour l'ignorance d'un scope inconnu, tant qu'`openid` est présent.
+
+Le moyen exact dans `node-oidc-provider` (configuration, `extraParams`, ou garde Hono avant le
+moteur) est à établir à l'implémentation de `apps/idp-api/src/oidc/**`, avec un test pour chaque
+refus. Si une garde AuthBase est nécessaire, elle entre dans le gate sécurité.
+
+### A31 — Section 3.1
+
+La ligne `/oauth/authorize` refuse l'absence d'`openid` par `invalid_scope` et
+`response_mode=fragment` par `unsupported_response_mode`. La réponse nominale reste
+`redirect_uri?code=...&state=...&iss=...`. La découverte ajoute `response_modes_supported: ["query"]`.
 
 ### Sécurité et migration
 
@@ -332,7 +352,7 @@ Remplacer « `aud` exact (`clientId` pour `id_token` et `logout_token`) » par :
   ensemble.
 - Le [modèle de menaces](../security/threat-model.md) est révisé : S-12, T-02, T-12, R-05,
   I-04, D-08, E-06, H7 à H9, la ligne 4.17 de la couverture RFC 9700, et les ajouts S-13 et D-09. La
-  [checklist](../security/security-review-checklist.md) : A5, O5, O12, O14, O16 à O21, K9, N2, L3.
+  [checklist](../security/security-review-checklist.md) : A5, O5, O12, O14, O16 à O22, K9, N2, L3.
 - Ce qui n'a pas été vérifié : le comportement d'un navigateur réel face à un cookie `__Secure-`
   posé avec `Domain` par un sous-domaine frère (il découle de la définition du préfixe, que seul
   `__Host-` assortit de l'interdiction de `Domain`) ; les codes `interaction_required` et
