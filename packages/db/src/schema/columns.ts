@@ -10,8 +10,13 @@ export function primaryId() {
   return uuid('id').primaryKey().$defaultFn(newId);
 }
 
+/**
+ * `timestamptz(3)`. The millisecond is the precision of a JavaScript `Date`,
+ * hence of a pagination cursor: a finer value stored here would never compare
+ * equal to the cursor built from it, and keyset pagination would skip rows.
+ */
 export function timestamptz(name: string) {
-  return timestamp(name, { withTimezone: true, mode: 'date' });
+  return timestamp(name, { withTimezone: true, mode: 'date', precision: 3 });
 }
 
 export const bytea = customType<{ data: Buffer; driverData: Buffer }>({
