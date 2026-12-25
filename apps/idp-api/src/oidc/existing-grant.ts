@@ -1,15 +1,29 @@
-import { consents, oauthClients, type Database } from '@authbase/db';
+import { parseScopeParameter, SCOPES, type Scope } from '@authbase/contracts';
+import { consents, newId, oauthClients, users, type Database } from '@authbase/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
+import { randomUUID } from 'node:crypto';
 import type { Grant, KoaContextWithOIDC } from 'oidc-provider';
+import type { Logger } from 'pino';
 
 import type { IdpEnv } from '../config/env.js';
+import { writeAuditLog } from '../services/audit.js';
 import { applyGrantedScopes } from './grant.js';
 
 export interface ExistingGrantDeps {
   readonly db: Database;
   readonly redis: Redis;
   readonly env: IdpEnv;
+  readonly logger: Logger;
+}
+
+interface AuthorizeClient {
+  readonly id: string;
+  readonly clientId: string;
+  readonly isFirstParty: boolean;
+  readonly requireConsent: boolean;
+  readonly allowedScopes: readonly string[];
+  readonly status: 'active' | 'disabled';
 }
 
 export function accountGrantIndexKey(accountId: string, clientId: string): string {
@@ -20,6 +34,11 @@ export function accountGrantIndexKey(accountId: string, clientId: string): strin
  * Reloads the OIDC grant that matches an active `consents` row (`FR-OIDC-03`,
  * `FR-OIDC-04`). Session `grantIdFor` alone cannot skip consent after a new
  * login, and first-party implicit consent never went through `/consent`.
+ *
+ * When the IdP session already exists, a first-party client with
+ * `requireConsent=false` and no `prompt=consent` persists implicit consent and
+ * a grant here so the first visit skips `/consent`. Revoked consent stays
+ * revoked.
  *
  * Existing grants are returned without rewriting `consents`. A reconstructed
  * grant is saved only when Redis no longer holds one. Grant saves do not clear
@@ -35,6 +54,13 @@ export async function loadExistingGrant(
   if (accountId === undefined || clientId === undefined) {
     return undefined;
   }
+
+  const client = await loadAuthorizeClient(deps.db, clientId);
+  if (client === undefined || client.status !== 'active') {
+    return undefined;
+  }
+
+  await persistFirstPartyImplicitConsentIfNeeded(ctx, deps, accountId, client);
 
   const consentScopes = await activeConsentScopes(deps.db, accountId, clientId);
   if (consentScopes === undefined) {
@@ -54,6 +80,68 @@ export async function loadExistingGrant(
     return undefined;
   }
   return grant;
+}
+
+async function persistFirstPartyImplicitConsentIfNeeded(
+  ctx: KoaContextWithOIDC,
+  deps: ExistingGrantDeps,
+  accountId: string,
+  client: AuthorizeClient,
+): Promise<void> {
+  if (!allowsSilentFirstPartyConsent(client, promptParam(ctx))) {
+    return;
+  }
+  if (await consentIsRevoked(deps.db, accountId, client.id)) {
+    return;
+  }
+  if (!(await accountCanReceiveImplicitConsent(deps.db, accountId))) {
+    return;
+  }
+
+  const requested = requestedScopes(ctx, client);
+  if (requested.length === 0) {
+    return;
+  }
+
+  const previous = await activeConsentScopes(deps.db, accountId, client.clientId);
+  if (previous !== undefined && requested.every((scope) => previous.includes(scope))) {
+    return;
+  }
+
+  const union = uniqueScopes([...(previous ?? []), ...requested]);
+  const addedScopes = union.filter((scope) => !(previous ?? []).includes(scope));
+  const persisted = await upsertActiveConsent({
+    db: deps.db,
+    userId: accountId,
+    clientPk: client.id,
+    scopes: union,
+  });
+  if (!persisted) {
+    return;
+  }
+
+  try {
+    await writeAuditLog(
+      deps.db,
+      auditContextFromOidc(ctx),
+      {
+        eventType: previous === undefined ? 'consent.granted' : 'consent.updated',
+        outcome: 'success',
+        metadata: {
+          scopes: union,
+          ...(addedScopes.length > 0 ? { addedScopes } : {}),
+          implicit: true,
+        },
+        actorUserId: accountId,
+        targetUserId: accountId,
+        sessionId: ctx.oidc.session?.uid ?? null,
+        clientId: client.clientId,
+      },
+      deps.logger,
+    );
+  } catch (error) {
+    deps.logger.warn({ err: error }, 'implicit first-party consent audit failed');
+  }
 }
 
 async function reconcileExistingGrant(
@@ -166,6 +254,53 @@ async function activeConsentScopes(
   return scopes;
 }
 
+async function consentIsRevoked(db: Database, userId: string, clientPk: string): Promise<boolean> {
+  const rows = await db
+    .select({ revokedAt: consents.revokedAt })
+    .from(consents)
+    .where(and(eq(consents.userId, userId), eq(consents.clientId, clientPk)))
+    .limit(1);
+  const revokedAt = rows[0]?.revokedAt;
+  return revokedAt !== undefined && revokedAt !== null;
+}
+
+async function upsertActiveConsent(input: {
+  readonly db: Database;
+  readonly userId: string;
+  readonly clientPk: string;
+  readonly scopes: readonly string[];
+}): Promise<boolean> {
+  const now = new Date();
+  await input.db
+    .insert(consents)
+    .values({
+      id: newId(),
+      userId: input.userId,
+      clientId: input.clientPk,
+      scopes: [...input.scopes],
+      grantedAt: now,
+      updatedAt: now,
+      revokedAt: null,
+    })
+    .onConflictDoUpdate({
+      target: [consents.userId, consents.clientId],
+      set: { scopes: [...input.scopes], updatedAt: now },
+      setWhere: isNull(consents.revokedAt),
+    });
+  const rows = await input.db
+    .select({ scopes: consents.scopes })
+    .from(consents)
+    .where(
+      and(
+        eq(consents.userId, input.userId),
+        eq(consents.clientId, input.clientPk),
+        isNull(consents.revokedAt),
+      ),
+    )
+    .limit(1);
+  return (rows[0]?.scopes.length ?? 0) > 0;
+}
+
 async function clientPkFor(db: Database, clientPublicId: string): Promise<string | undefined> {
   const clients = await db
     .select({ id: oauthClients.id })
@@ -173,4 +308,88 @@ async function clientPkFor(db: Database, clientPublicId: string): Promise<string
     .where(eq(oauthClients.clientId, clientPublicId))
     .limit(1);
   return clients[0]?.id;
+}
+
+async function loadAuthorizeClient(
+  db: Database,
+  clientPublicId: string,
+): Promise<AuthorizeClient | undefined> {
+  const rows = await db
+    .select({
+      id: oauthClients.id,
+      clientId: oauthClients.clientId,
+      isFirstParty: oauthClients.isFirstParty,
+      requireConsent: oauthClients.requireConsent,
+      allowedScopes: oauthClients.allowedScopes,
+      status: oauthClients.status,
+    })
+    .from(oauthClients)
+    .where(eq(oauthClients.clientId, clientPublicId))
+    .limit(1);
+  return rows[0];
+}
+
+async function accountCanReceiveImplicitConsent(db: Database, accountId: string): Promise<boolean> {
+  const rows = await db
+    .select({
+      status: users.status,
+      emailVerifiedAt: users.emailVerifiedAt,
+    })
+    .from(users)
+    .where(eq(users.id, accountId))
+    .limit(1);
+  const user = rows[0];
+  return user !== undefined && user.status === 'active' && user.emailVerifiedAt !== null;
+}
+
+function allowsSilentFirstPartyConsent(
+  client: AuthorizeClient,
+  prompt: string | undefined,
+): boolean {
+  return client.isFirstParty && !client.requireConsent && !promptIncludesConsent(prompt);
+}
+
+function requestedScopes(ctx: KoaContextWithOIDC, client: AuthorizeClient): string[] {
+  const raw =
+    typeof ctx.oidc.params?.scope === 'string' && ctx.oidc.params.scope.length > 0
+      ? ctx.oidc.params.scope
+      : client.allowedScopes.join(' ');
+  const allowed = new Set(client.allowedScopes);
+  return uniqueScopes(parseScopeParameter(raw)).filter(
+    (scope) => isScope(scope) && allowed.has(scope),
+  );
+}
+
+function promptParam(ctx: KoaContextWithOIDC): string | undefined {
+  const prompt = ctx.oidc.params?.prompt;
+  return typeof prompt === 'string' && prompt.length > 0 ? prompt : undefined;
+}
+
+function promptIncludesConsent(prompt: string | undefined): boolean {
+  if (prompt === undefined) {
+    return false;
+  }
+  return prompt.split(/\s+/).includes('consent');
+}
+
+function isScope(value: string): value is Scope {
+  return (SCOPES as readonly string[]).includes(value);
+}
+
+function uniqueScopes(scopes: readonly string[]): string[] {
+  return [...new Set(scopes.filter((scope) => scope.length > 0))];
+}
+
+function auditContextFromOidc(ctx: KoaContextWithOIDC): {
+  readonly ipAddress: string;
+  readonly userAgent: string | undefined;
+  readonly requestId: string;
+} {
+  const requestId = ctx.get('x-request-id');
+  const userAgent = ctx.get('user-agent');
+  return {
+    ipAddress: ctx.ip.length > 0 ? ctx.ip : '0.0.0.0',
+    userAgent: userAgent.length > 0 ? userAgent : undefined,
+    requestId: requestId.length > 0 ? requestId : randomUUID(),
+  };
 }

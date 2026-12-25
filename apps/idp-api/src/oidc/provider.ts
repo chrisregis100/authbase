@@ -52,6 +52,7 @@ export async function getProviderRuntime(input: {
       db: input.db,
       redis: input.redis,
       keys,
+      logger: input.logger,
     }),
   );
   provider.proxy = true;
