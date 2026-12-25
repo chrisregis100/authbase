@@ -6,7 +6,7 @@ import {
 } from '@authbase/contracts';
 
 import type { IdpEnv } from '../config/env.js';
-import { cookieOccurrences, oidcCookieNames, unsignCookieValue } from './cookies.js';
+import { cookieOccurrences, oidcCookieNames, readKeygripCookie } from './cookies.js';
 
 export interface AuthorizeClientRecord {
   readonly clientId: string;
@@ -47,25 +47,20 @@ export function resumeGuardAllows(input: ResumeGuardInput): boolean {
     return false;
   }
   const names = oidcCookieNames(input.cookieSecure);
-  const interactionValues = cookieOccurrences(input.cookieHeader, names.interaction);
-  if (interactionValues.length !== 1) {
-    return false;
-  }
-  const interactionUid = unsignCookieValue(interactionValues[0] ?? '', input.cookieSigningSecrets);
+  const interactionUid = readKeygripCookie(
+    input.cookieHeader,
+    names.interaction,
+    input.cookieSigningSecrets,
+  );
   if (interactionUid !== input.uid) {
     return false;
   }
   const resumeValues = cookieOccurrences(input.cookieHeader, names.resume);
-  if (resumeValues.length === 0) {
+  if (resumeValues.length !== 1) {
     return false;
   }
-  for (const raw of resumeValues) {
-    const resumeUid = unsignCookieValue(raw, input.cookieSigningSecrets);
-    if (resumeUid !== input.uid) {
-      return false;
-    }
-  }
-  return true;
+  const resumeUid = readKeygripCookie(input.cookieHeader, names.resume, input.cookieSigningSecrets);
+  return resumeUid === input.uid;
 }
 
 export function allowInsecureLoopback(env: IdpEnv): boolean {

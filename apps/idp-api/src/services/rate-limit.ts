@@ -119,4 +119,5 @@ export const RATE_LIMITS = {
   forgotEmail: { limit: 3, windowMs: 15 * 60 * 1000 },
   forgotIp: { limit: 10, windowMs: 15 * 60 * 1000 },
   accountWrite: { limit: 30, windowMs: 60 * 1000 },
+  adminUser: { limit: 120, windowMs: 60 * 1000 },
 } as const;

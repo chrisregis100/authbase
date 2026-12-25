@@ -14,6 +14,7 @@ import type { Redis } from 'ioredis';
 import type { Adapter, AdapterPayload } from 'oidc-provider';
 
 import { loadSessionByToken } from '../services/session.js';
+import { accountGrantIndexKey } from './existing-grant.js';
 
 const HASHED_MODELS = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken', 'Session']);
 const GRANTABLE_MODELS = new Set(['AuthorizationCode', 'AccessToken', 'RefreshToken']);
@@ -59,6 +60,7 @@ export class OidcAdapter implements Adapter {
       await this.#mirrorRefreshToken(id, payload);
     }
     if (this.#name === 'Grant') {
+      await this.#indexAccountGrant(id, payload, ttl);
       await this.#mirrorGrant(payload);
     }
   }
@@ -70,7 +72,7 @@ export class OidcAdapter implements Adapter {
     if (this.#name === 'Session') {
       return this.#findSession(id);
     }
-    return this.#readPayload(this.#storageId(id), id);
+    return this.#restoreJti(await this.#readPayload(this.#storageId(id), id), id);
   }
 
   findByUserCode(): Promise<undefined> {
@@ -89,7 +91,7 @@ export class OidcAdapter implements Adapter {
     if (payload === undefined) {
       return undefined;
     }
-    return payload;
+    return this.#restoreJti(payload, HASHED_MODELS.has(this.#name) ? undefined : storageId);
   }
 
   async consume(id: string): Promise<void> {
@@ -141,6 +143,9 @@ export class OidcAdapter implements Adapter {
     const payload = parsePayload(raw);
     if (typeof payload.uid === 'string') {
       await this.#deps.redis.del(this.#uidKey(payload.uid));
+    }
+    if (this.#name === 'Grant') {
+      await this.#dropAccountGrantIndex(id, payload);
     }
   }
 
@@ -199,6 +204,22 @@ export class OidcAdapter implements Adapter {
         await this.#deps.redis.expire(this.#grantKey(grantId), ttl);
       }
     }
+  }
+
+  #restoreJti(
+    payload: AdapterPayload | undefined,
+    jti: string | undefined,
+  ): AdapterPayload | undefined {
+    if (payload === undefined) {
+      return undefined;
+    }
+    if (typeof payload.jti === 'string' && payload.jti.length > 0) {
+      return payload;
+    }
+    if (jti === undefined || jti.length === 0) {
+      return payload;
+    }
+    return { ...payload, jti };
   }
 
   async #readPayload(
@@ -395,6 +416,28 @@ export class OidcAdapter implements Adapter {
       .onConflictDoNothing();
   }
 
+  async #indexAccountGrant(
+    grantId: string,
+    payload: AdapterPayload,
+    ttl: number | undefined,
+  ): Promise<void> {
+    if (typeof payload.accountId !== 'string' || typeof payload.clientId !== 'string') {
+      return;
+    }
+    await this.#setIndex(accountGrantIndexKey(payload.accountId, payload.clientId), grantId, ttl);
+  }
+
+  async #dropAccountGrantIndex(grantId: string, payload: AdapterPayload): Promise<void> {
+    if (typeof payload.accountId !== 'string' || typeof payload.clientId !== 'string') {
+      return;
+    }
+    const key = accountGrantIndexKey(payload.accountId, payload.clientId);
+    const current = await this.#deps.redis.get(key);
+    if (current === grantId) {
+      await this.#deps.redis.del(key);
+    }
+  }
+
   async #mirrorGrant(payload: AdapterPayload): Promise<void> {
     if (typeof payload.accountId !== 'string' || typeof payload.clientId !== 'string') {
       return;
@@ -420,7 +463,10 @@ export class OidcAdapter implements Adapter {
       })
       .onConflictDoUpdate({
         target: [consents.userId, consents.clientId],
-        set: { scopes, updatedAt: new Date(), revokedAt: null },
+        set: { scopes, updatedAt: new Date() },
+        // A grant save must not undo `revokeAuthorizedApp`. Re-consent goes
+        // through the interaction upsert, which sets `revokedAt` back to null.
+        setWhere: isNull(consents.revokedAt),
       });
   }
 

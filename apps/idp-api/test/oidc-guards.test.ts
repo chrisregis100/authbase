@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { loadTestEnv } from './helpers.js';
-import { signedCookie, unsignCookieValue } from '../src/oidc/cookies.js';
+import { keygripCookieHeader, readKeygripCookie, signKeygripCookie } from '../src/oidc/cookies.js';
 import { buildDiscoveryDocument } from '../src/oidc/discovery.js';
 import {
   authorizationErrorRedirect,
@@ -134,8 +134,8 @@ describe('E10 resume guard', () => {
   it('accepts matching signed interaction and resume cookies', () => {
     const uid = 'interaction-uid-1';
     const cookie = [
-      `__Host-authbase_interaction=${signedCookie(uid, secrets)}`,
-      `__Secure-authbase_resume=${signedCookie(uid, secrets)}`,
+      keygripCookieHeader('__Host-authbase_interaction', uid, secrets),
+      keygripCookieHeader('__Secure-authbase_resume', uid, secrets),
     ].join('; ');
     expect(
       resumeGuardAllows({
@@ -149,8 +149,8 @@ describe('E10 resume guard', () => {
 
   it('rejects a resume cookie from another interaction', () => {
     const cookie = [
-      `__Host-authbase_interaction=${signedCookie('uid-a', secrets)}`,
-      `__Secure-authbase_resume=${signedCookie('uid-b', secrets)}`,
+      keygripCookieHeader('__Host-authbase_interaction', 'uid-a', secrets),
+      keygripCookieHeader('__Secure-authbase_resume', 'uid-b', secrets),
     ].join('; ');
     expect(
       resumeGuardAllows({
@@ -166,7 +166,7 @@ describe('E10 resume guard', () => {
     expect(
       resumeGuardAllows({
         uid: 'uid-a',
-        cookieHeader: `__Secure-authbase_resume=${signedCookie('uid-a', secrets)}`,
+        cookieHeader: keygripCookieHeader('__Secure-authbase_resume', 'uid-a', secrets),
         cookieSecure: true,
         cookieSigningSecrets: secrets,
       }),
@@ -174,9 +174,18 @@ describe('E10 resume guard', () => {
   });
 
   it('round-trips Keygrip signatures used by the engine', () => {
-    const signed = signedCookie('abc', secrets);
-    expect(unsignCookieValue(signed, secrets)).toBe('abc');
-    expect(unsignCookieValue('abc.forged', secrets)).toBeUndefined();
+    const header = keygripCookieHeader('__Host-authbase_interaction', 'abc', secrets);
+    expect(readKeygripCookie(header, '__Host-authbase_interaction', secrets)).toBe('abc');
+    expect(
+      readKeygripCookie(
+        '__Host-authbase_interaction=abc; __Host-authbase_interaction.sig=forged',
+        '__Host-authbase_interaction',
+        secrets,
+      ),
+    ).toBeUndefined();
+    expect(signKeygripCookie('__Host-authbase_interaction', 'abc', secrets[0] ?? '')).toHaveLength(
+      27,
+    );
   });
 });
 

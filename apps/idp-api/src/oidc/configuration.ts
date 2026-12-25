@@ -7,6 +7,7 @@ import type { IdpEnv } from '../config/env.js';
 import { compareStoredClientSecret, createOidcAdapterFactory } from './adapter.js';
 import { oidcCookieNames } from './cookies.js';
 import { userinfoEndpoint } from './discovery.js';
+import { loadExistingGrant as loadAuthbaseExistingGrant } from './existing-grant.js';
 import type { LoadedSigningKey } from './jwks.js';
 
 export interface ConfigurationInput {
@@ -117,6 +118,8 @@ export function buildProviderConfiguration(input: ConfigurationInput): Configura
         return `/${prompt}?interaction=${encodeURIComponent(interaction.uid)}`;
       },
     },
+    loadExistingGrant: (ctx) =>
+      loadAuthbaseExistingGrant(ctx, { db: input.db, redis: input.redis, env: input.env }),
     findAccount: async (_ctx, sub) => {
       const rows = await input.db.select().from(users).where(eq(users.id, sub)).limit(1);
       const user = rows[0];

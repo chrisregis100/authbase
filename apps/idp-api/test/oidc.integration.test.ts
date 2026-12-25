@@ -8,7 +8,7 @@ import {
   hashOpaqueToken,
   signingKeyAad,
 } from '@authbase/crypto';
-import { newId, oauthClients, sessions, signingKeys, users } from '@authbase/db';
+import { consents, newId, oauthClients, sessions, signingKeys, users } from '@authbase/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -289,6 +289,77 @@ describe.skipIf(!infraAvailable)('OIDC authorize engine', () => {
       .set({ revokedAt: null, expiresAt: new Date(Date.now() - 1000) })
       .where(eq(sessions.id, sessionId));
     expect(await adapter.findByUid(sessionId)).toBeUndefined();
+  });
+
+  it('does not un-revoke a consent when a grant is saved', async () => {
+    const userId = newId();
+    await harness.database.db.insert(users).values({
+      id: userId,
+      email: `oidc-grant-${userId}@example.com`,
+      passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g',
+      name: 'OIDC Grant',
+      status: 'active',
+    });
+    const clients = await harness.database.db
+      .select({ id: oauthClients.id })
+      .from(oauthClients)
+      .where(eq(oauthClients.clientId, CLIENT_ID))
+      .limit(1);
+    const clientPk = clients[0]?.id;
+    expect(clientPk).toBeTruthy();
+    await harness.database.db.insert(consents).values({
+      id: newId(),
+      userId,
+      clientId: clientPk ?? '',
+      scopes: ['openid'],
+      revokedAt: new Date(),
+    });
+
+    const adapter = new OidcAdapter('Grant', {
+      db: harness.database.db,
+      redis: harness.redis,
+      clientSecretPepper: harness.env.clientSecretPepper,
+    });
+    await adapter.upsert('grant-after-revoke', {
+      kind: 'Grant',
+      jti: 'grant-after-revoke',
+      accountId: userId,
+      clientId: CLIENT_ID,
+      openid: { scope: 'openid profile' },
+    });
+
+    const stored = await harness.database.pool.query<{
+      revoked_at: Date | null;
+      scopes: string[];
+    }>('SELECT revoked_at, scopes FROM consents WHERE user_id = $1', [userId]);
+    expect(stored.rows[0]?.revoked_at).not.toBeNull();
+    expect(stored.rows[0]?.scopes).toEqual(['openid']);
+  });
+
+  it('drops the account grant index only for the grant being destroyed', async () => {
+    const userId = newId();
+    await harness.database.db.insert(users).values({
+      id: userId,
+      email: `oidc-grant-index-${userId}@example.com`,
+      passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$c29tZWhhc2g',
+      name: 'OIDC Grant Index',
+      status: 'active',
+    });
+    const adapter = new OidcAdapter('Grant', {
+      db: harness.database.db,
+      redis: harness.redis,
+      clientSecretPepper: harness.env.clientSecretPepper,
+    });
+    await adapter.upsert('grant-old', {
+      kind: 'Grant',
+      jti: 'grant-old',
+      accountId: userId,
+      clientId: CLIENT_ID,
+      openid: { scope: 'openid' },
+    });
+    await harness.redis.set(`oidc:grant-account:${userId}:${CLIENT_ID}`, 'grant-new');
+    await adapter.destroy('grant-old');
+    expect(await harness.redis.get(`oidc:grant-account:${userId}:${CLIENT_ID}`)).toBe('grant-new');
   });
 
   it('returns an anonymous provider session stored under its uid', async () => {

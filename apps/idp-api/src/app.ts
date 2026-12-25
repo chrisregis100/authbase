@@ -16,8 +16,10 @@ import { securityHeadersMiddleware } from './middleware/security-headers.js';
 import { sessionMiddleware } from './middleware/session.js';
 import { registerOidcRoutes } from './oidc/index.js';
 import { registerAccountRoutes } from './routes/account.js';
+import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerInteractionRoutes } from './routes/interactions.js';
 import { prepareAuthRuntime, type AuthRuntime } from './services/password-suite.js';
 import { checkReadiness } from './services/readiness.js';
 import type { ReadinessResult } from './services/readiness.js';
@@ -88,6 +90,8 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
   });
   registerAuthRoutes(app);
   registerAccountRoutes(app);
+  registerInteractionRoutes(app);
+  registerAdminRoutes(app);
   registerOidcRoutes(app);
 
   app.notFound(notFoundHandler());

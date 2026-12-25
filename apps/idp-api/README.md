@@ -22,5 +22,11 @@ always answers `401 INVALID_CREDENTIALS` (`A26`/`A27`); the lockout alert email 
 Account endpoints (`/api/v1/account/profile|password|sessions|apps`) require a valid session.
 Mutations also require CSRF and the `rl:account_write:user` rate limit.
 
+OIDC interaction endpoints (`/api/v1/interactions/:uid`, login, consent, abort) require a
+matching `__Host-authbase_interaction` cookie. Login reuses the auth-core Argon2id and lockout
+suite, and the cookie is checked before any password verification. Admin endpoints
+(`/api/v1/admin/clients*`, `/api/v1/admin/audit-logs`) require an admin session; mutations also
+require CSRF. Confidential client secrets are returned once at creation or rotation.
+
 `X-Forwarded-*` is honored only when `TRUST_PROXY=true` and the direct TCP peer is listed in
 `TRUSTED_PROXY_PEERS` (`SEC-16`). See `infra/docker/idp-api.env.example`.
