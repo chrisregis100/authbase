@@ -1,5 +1,5 @@
 {
-  "id": "7323d79c-45ff-4b54-8d77-0c599ba51385",
+  "id": "ae39dde8-ce90-42fb-bbc3-b934d957d887",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1354,7 +1354,7 @@
         },
         "client_id": {
           "name": "client_id",
-          "type": "uuid",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -1516,60 +1516,7 @@
           "with": {}
         }
       },
-      "foreignKeys": {
-        "audit_logs_actor_user_id_users_id_fk": {
-          "name": "audit_logs_actor_user_id_users_id_fk",
-          "tableFrom": "audit_logs",
-          "tableTo": "users",
-          "columnsFrom": [
-            "actor_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "audit_logs_target_user_id_users_id_fk": {
-          "name": "audit_logs_target_user_id_users_id_fk",
-          "tableFrom": "audit_logs",
-          "tableTo": "users",
-          "columnsFrom": [
-            "target_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "audit_logs_client_id_oauth_clients_id_fk": {
-          "name": "audit_logs_client_id_oauth_clients_id_fk",
-          "tableFrom": "audit_logs",
-          "tableTo": "oauth_clients",
-          "columnsFrom": [
-            "client_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "audit_logs_session_id_sessions_id_fk": {
-          "name": "audit_logs_session_id_sessions_id_fk",
-          "tableFrom": "audit_logs",
-          "tableTo": "sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

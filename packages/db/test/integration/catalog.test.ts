@@ -273,7 +273,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'id uuid NOT NULL',
       'actor_user_id uuid',
       'target_user_id uuid',
-      'client_id uuid',
+      'client_id text',
       'session_id uuid',
       'event_type text NOT NULL',
       'outcome text NOT NULL',
@@ -290,13 +290,8 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'CREATE INDEX audit_logs_event_idx ON public.audit_logs USING btree (event_type, created_at DESC)',
       'CREATE INDEX audit_logs_client_idx ON public.audit_logs USING btree (client_id, created_at DESC)',
     ],
-    keys: [
-      'PRIMARY KEY (id)',
-      'FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL',
-      'FOREIGN KEY (target_user_id) REFERENCES users(id) ON DELETE SET NULL',
-      'FOREIGN KEY (client_id) REFERENCES oauth_clients(id) ON DELETE SET NULL',
-      'FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL',
-    ],
+    // No foreign key: see the note in src/schema/audit-logs.ts.
+    keys: ['PRIMARY KEY (id)'],
     checks: ['audit_logs_outcome_check'],
   },
 

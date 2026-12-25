@@ -2,23 +2,33 @@ import { sql } from 'drizzle-orm';
 import { check, index, inet, jsonb, pgTable, text, uuid } from 'drizzle-orm/pg-core';
 
 import { isOneOf, primaryId, timestamptz } from './columns.js';
-import { oauthClients } from './oauth-clients.js';
-import { sessions } from './sessions.js';
-import { users } from './users.js';
 
 export const AUDIT_LOG_OUTCOMES = ['success', 'failure', 'denied'] as const;
 export type AuditLogOutcome = (typeof AUDIT_LOG_OUTCOMES)[number];
 
 // Specification 5.2, table 9. Append-only: rows are inserted and read, never
 // updated or deleted by the application.
+//
+// No foreign key leaves this table, on purpose. Any referential action would
+// rewrite or block entries when an account, a client or a session is deleted,
+// and PostgreSQL runs it with the rights of the table owner, so even a role
+// limited to INSERT and SELECT would trigger it. The identifiers of deleted
+// rows stay in the log.
 export const auditLogs = pgTable(
   'audit_logs',
   {
     id: primaryId(),
-    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
-    targetUserId: uuid('target_user_id').references(() => users.id, { onDelete: 'set null' }),
-    clientId: uuid('client_id').references(() => oauthClients.id, { onDelete: 'set null' }),
-    sessionId: uuid('session_id').references(() => sessions.id, { onDelete: 'set null' }),
+    /** `users.id` of the author. */
+    actorUserId: uuid('actor_user_id'),
+    /** `users.id` of the account acted upon. */
+    targetUserId: uuid('target_user_id'),
+    /**
+     * Public `client_id` (`ab_cli_...`) of a client registered when the event
+     * occurred: `oauth_clients.client_id`, not `oauth_clients.id`.
+     */
+    clientId: text('client_id'),
+    /** `sessions.id`. */
+    sessionId: uuid('session_id'),
     eventType: text('event_type').notNull(),
     outcome: text('outcome', { enum: AUDIT_LOG_OUTCOMES }).notNull(),
     ipAddress: inet('ip_address'),

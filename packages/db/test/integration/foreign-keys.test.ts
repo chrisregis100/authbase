@@ -222,42 +222,6 @@ const FOREIGN_KEYS: ForeignKeyCase[] = [
     },
   },
   {
-    foreignKey: 'audit_logs.actor_user_id',
-    onDelete: 'reference set to NULL',
-    arrange: async () => {
-      const parent = await insertUser(db);
-      const child = await insertAuditLog(db, { actorUserId: parent.id });
-      return { parent: user(parent.id), child: { table: 'audit_logs', id: child.id } };
-    },
-  },
-  {
-    foreignKey: 'audit_logs.target_user_id',
-    onDelete: 'reference set to NULL',
-    arrange: async () => {
-      const parent = await insertUser(db);
-      const child = await insertAuditLog(db, { targetUserId: parent.id });
-      return { parent: user(parent.id), child: { table: 'audit_logs', id: child.id } };
-    },
-  },
-  {
-    foreignKey: 'audit_logs.client_id',
-    onDelete: 'reference set to NULL',
-    arrange: async () => {
-      const parent = await insertClient(db);
-      const child = await insertAuditLog(db, { clientId: parent.id });
-      return { parent: client(parent.id), child: { table: 'audit_logs', id: child.id } };
-    },
-  },
-  {
-    foreignKey: 'audit_logs.session_id',
-    onDelete: 'reference set to NULL',
-    arrange: async () => {
-      const owner = await insertUserWithSession();
-      const child = await insertAuditLog(db, { sessionId: owner.session.id });
-      return { parent: session(owner.session.id), child: { table: 'audit_logs', id: child.id } };
-    },
-  },
-  {
     foreignKey: 'mfa_factors.user_id',
     onDelete: 'row deleted',
     arrange: async () => {
@@ -331,7 +295,7 @@ describe('referential integrity', () => {
     );
   });
 
-  it('deletes a whole account in one statement and keeps its audit trail', async () => {
+  it('deletes a whole account in one statement and leaves its audit trail untouched', async () => {
     const owner = await insertUserWithSession();
     const admin = await insertUser(db, { role: 'admin' });
     const registered = await insertClient(db, { createdBy: admin.id });
@@ -350,7 +314,7 @@ describe('referential integrity', () => {
     const log = await insertAuditLog(db, {
       actorUserId: admin.id,
       targetUserId: owner.user.id,
-      clientId: registered.id,
+      clientId: registered.clientId,
       sessionId: owner.session.id,
       eventType: 'session.revoked',
       metadata: { scope: 'all' },
@@ -371,11 +335,6 @@ describe('referential integrity', () => {
     expect(await countRows('oauth_clients')).toBe(1);
     expect(await countRows('users')).toBe(1);
 
-    const remaining = await db.query.auditLogs.findFirst();
-    expect(remaining).toEqual({
-      ...log,
-      targetUserId: null,
-      sessionId: null,
-    });
+    await expect(db.query.auditLogs.findFirst()).resolves.toEqual(log);
   });
 });
