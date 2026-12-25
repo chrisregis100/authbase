@@ -1,13 +1,13 @@
 # ADR-0003 — Durcissement du schéma et des invariants après la revue de la Phase 0
 
-| Champ         | Valeur                                                                                                                                                                                                                                                                                                                                                                     |
-| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée                                                                                                                                                                                                                                           |
-| Date          | 25 décembre 2026                                                                                                                                                                                                                                                                                                                                                           |
-| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                                                                                                                                                 |
-| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                                                                                                                                               |
-| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), et A25 ([révision sur le coût Argon2](#révision-du-25-décembre-2026--coût-argon2-et-canal-temporel-de-la-connexion)), à appliquer à la version 1.2.0 |
-| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` et remarque de relecture sur la PR #5 pour les révisions                                                                                                                                                                  |
+| Champ         | Valeur                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| :------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée. A26 touche le périmètre produit : décidé par Régis KIKI le 25 décembre 2026                                                                                                                                                                                                                                                                                                                                 |
+| Date          | 25 décembre 2026                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), et A25 ([révision sur le coût Argon2](#révision-du-25-décembre-2026--coût-argon2-et-canal-temporel-de-la-connexion)), à appliquer à la version 1.2.0, soit 1.3.0. Amendement A26 ([révision sur le verrouillage](#révision-du-25-décembre-2026--verrouillage-et-énumération-par-login)), à appliquer à la version 1.3.0 |
+| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` et remarque de relecture sur la PR #5 pour les révisions ; décision de Régis KIKI sur le verrouillage pour A26                                                                                                                                                                                                                                                                               |
 
 ## Contexte
 
@@ -524,8 +524,10 @@ cet ensemble, et ce qui se teste.
   chaque coût qui n'est pas en usage.
 - **Hash hors des paramètres de `SEC-03`** (ligne altérée) : jamais vérifié. La suite s'exécute
   avec les hash factices, la tentative échoue comme les autres, une alerte est émise.
-- **Compte verrouillé** : inchangé, `423` sans aucune vérification (`FR-AUTH-05`). C'est une limite,
-  traitée plus bas.
+- **Compte verrouillé** : dans A25, inchangé, `423` sans aucune vérification (`FR-AUTH-05`). C'est
+  une limite, traitée plus bas et fermée depuis par A26 : la suite s'exécute aussi pendant le
+  verrouillage, et la réponse est `401`
+  ([révision sur le verrouillage](#révision-du-25-décembre-2026--verrouillage-et-énumération-par-login)).
 
 Pourquoi la configuration plutôt que la lecture de la table : le travail d'une tentative qui ne
 vise pas un compte donné ne doit dépendre d'aucune ligne. Avec des coûts lus dans
@@ -581,6 +583,9 @@ login sur email inconnu. » par :
 
 > **Coûts en usage** : le `memoryCost` configuré et ceux de `ARGON2_OTHER_MEMORY_COSTS_KIB` ; ils ne dépendent que de la configuration. Un hash factice est calculé par coût en usage, au démarrage. Toute tentative de connexion qui n'est pas arrêtée par une limite de débit ou par un verrouillage exécute une vérification Argon2id par coût en usage, dans l'ordre croissant, l'une après l'autre et jusqu'à la dernière : celle du hash du compte à son propre coût, celle du hash factice aux autres coûts ; sans compte, celle du hash factice à chaque coût. Un hash stocké dont le coût n'est pas en usage est vérifié à son propre coût après cette suite, quel que soit le statut du compte ; au démarrage, le service compte les hash stockés par coût et journalise un avertissement pour chaque coût qui n'est pas en usage. Un hash stocké hors des paramètres ci-dessus n'est jamais vérifié : la suite s'exécute avec les hash factices, la tentative échoue et une alerte est émise. L'existence du compte, le résultat et le statut ne sont évalués qu'après la dernière vérification de la tentative. À la connexion réussie, un hash dont le coût diffère du coût configuré est recalculé au coût configuré.
 
+A26 modifie trois passages de ce texte, et la phrase de `FR-AUTH-04` qui suit, pour le compte
+verrouillé.
+
 Dans `FR-AUTH-04`, remplacer « vérifie le hash Argon2id. Si l'utilisateur n'existe pas, exécute une
 vérification Argon2id sur un hash factice pré-calculé. » par :
 
@@ -614,20 +619,20 @@ et non sur une durée.
 | V1c | Les vérifications qui suivent celle du compte s'exécutent que le mot de passe soit juste ou faux                                                                                                                                                                                                                                                                                                                |
 | V1d | Hash dont le coût n'est pas en usage : la suite complète, puis sa vérification, pour un mot de passe faux, un mot de passe juste, un compte `suspended` et un compte `deleted` ; la connexion réussit avec le bon mot de passe sur un compte actif ; une tentative sur un email inconnu garde la suite d'origine ; le démarrage journalise l'avertissement, avec le nombre de hash par coût et sans aucun email |
 | V1e | Une connexion réussie sur un compte à un coût déclaré réécrit le hash au coût configuré                                                                                                                                                                                                                                                                                                                         |
-| V1f | Compte verrouillé : `423` et aucune vérification                                                                                                                                                                                                                                                                                                                                                                |
+| V1f | Compte verrouillé : la même suite que V1a, avec un mot de passe faux comme avec le bon (A26 ; le V1f de A25 demandait « `423` et aucune vérification »)                                                                                                                                                                                                                                                         |
 | V1g | Hash hors des paramètres de `SEC-03` (`m` hors plage, autre variante) : la suite s'exécute avec les hash factices, la réponse est celle d'un échec ordinaire, une alerte est émise                                                                                                                                                                                                                              |
 | V1h | Configuration refusée au démarrage : valeur hors plage, doublon, valeur égale au coût configuré, quatre valeurs                                                                                                                                                                                                                                                                                                 |
 
 ### Ce que la décision ne ferme pas
 
-| Limite                                                                                                                                                                                                                                                                                                          | Nature                                                                                                                                                                                                                                                     |
-| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Le verrouillage répond `423` pour un compte existant seulement (`FR-AUTH-05`) : au plus six tentatives sur un email disent s'il a un compte                                                                                                                                                                     | Écrit dans la spécification, indépendant du coût Argon2. Bruyant : le compte est verrouillé 5 min et `auth.account_locked` est émis. Non tranché ici : [hypothèse H11](../security/threat-model.md#5-risques-résiduels-et-hypothèses) du modèle de menaces |
-| Un compte dont le coût n'est pas déclaré reste distinguable par la durée jusqu'à sa prochaine connexion réussie                                                                                                                                                                                                 | Dépend de l'exploitant ; signalé à chaque démarrage (checklist, L4)                                                                                                                                                                                        |
-| Ce qui entoure les vérifications diffère encore selon que le compte existe : l'incrément de `failed_login_attempts` n'a lieu que pour un compte                                                                                                                                                                 | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1                                                                                                                                                                                           |
-| Si le coût est changé en un seul déploiement, les instances de l'ancienne configuration ne comptent pas le nouveau coût parmi les coûts en usage : un hash écrit entre-temps au nouveau coût y est distinguable                                                                                                 | Fenêtre bornée au déploiement ; déduit. Le changement en deux déploiements décrit plus haut la ferme (checklist, L4)                                                                                                                                       |
-| La durée totale d'une tentative dit combien de coûts sont en usage                                                                                                                                                                                                                                              | Ce n'est pas un secret                                                                                                                                                                                                                                     |
-| Un compte dont le titulaire ne revient jamais garde son coût : l'exploitant le laisse déclaré, ou le retire et accepte que ce compte redevienne distinguable. Invalider ces hash imposerait une réinitialisation : c'est une décision de périmètre produit, qui relèverait de Régis KIKI et n'est pas prise ici | Conséquence assumée                                                                                                                                                                                                                                        |
+| Limite                                                                                                                                                                                                                                                                                                          | Nature                                                                                                                                                                                                                 |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Le verrouillage répond `423` pour un compte existant seulement (`FR-AUTH-05`) : au plus six tentatives sur un email disent s'il a un compte                                                                                                                                                                     | Écrit dans la spécification 1.3.0, indépendant du coût Argon2. Fermé depuis par A26, sur décision de Régis KIKI : [révision sur le verrouillage](#révision-du-25-décembre-2026--verrouillage-et-énumération-par-login) |
+| Un compte dont le coût n'est pas déclaré reste distinguable par la durée jusqu'à sa prochaine connexion réussie                                                                                                                                                                                                 | Dépend de l'exploitant ; signalé à chaque démarrage (checklist, L4)                                                                                                                                                    |
+| Ce qui entoure les vérifications diffère encore selon que le compte existe : l'incrément de `failed_login_attempts` n'a lieu que pour un compte                                                                                                                                                                 | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1                                                                                                                                                       |
+| Si le coût est changé en un seul déploiement, les instances de l'ancienne configuration ne comptent pas le nouveau coût parmi les coûts en usage : un hash écrit entre-temps au nouveau coût y est distinguable                                                                                                 | Fenêtre bornée au déploiement ; déduit. Le changement en deux déploiements décrit plus haut la ferme (checklist, L4)                                                                                                   |
+| La durée totale d'une tentative dit combien de coûts sont en usage                                                                                                                                                                                                                                              | Ce n'est pas un secret                                                                                                                                                                                                 |
+| Un compte dont le titulaire ne revient jamais garde son coût : l'exploitant le laisse déclaré, ou le retire et accepte que ce compte redevienne distinguable. Invalider ces hash imposerait une réinitialisation : c'est une décision de périmètre produit, qui relèverait de Régis KIKI et n'est pas prise ici | Conséquence assumée                                                                                                                                                                                                    |
 
 Le verrouillage est la limite qui compte. Le modèle de menaces ne la relevait pas : I-01 décrivait
 des réponses identiques sur `login` alors que `423` distingue un compte existant dès la sixième
@@ -635,7 +640,8 @@ tentative. Elle ne retire pas son intérêt à la décision : le canal temporel 
 requêtes et en silence, le verrouillage en six, en verrouillant le compte. La fermer modifie ce que
 voit le titulaire d'un compte verrouillé (réponse générique à la place de `423` et de
 `retryAfterSec`) ou la sémantique du compteur (`FR-AUTH-05`) : cela touche le périmètre produit, et
-aucun amendement n'est écrit ici.
+aucun amendement n'est écrit ici. Régis KIKI a tranché depuis : c'est l'objet de A26, dans la
+[révision sur le verrouillage](#révision-du-25-décembre-2026--verrouillage-et-énumération-par-login).
 
 ### Pour `@authbase/crypto`
 
@@ -654,3 +660,239 @@ requête qui compte les hash stockés par coût, sur la migration `0000` de `7bd
 Non vérifié : la connexion elle-même, qui n'existe pas ; la durée mesurée à travers le réseau et le
 reverse proxy ; le comportement de la file Argon2 sous charge ; une autre machine que celle de la
 revue, dont dépendent les durées mais pas la suite d'opérations.
+
+## Révision du 25 décembre 2026 — verrouillage et énumération par `login`
+
+### Constat
+
+`FR-AUTH-05` compte les échecs dans `users.failed_login_attempts` et, pendant le verrouillage,
+répond `423 ACCOUNT_LOCKED` sans vérifier le hash. Seul un compte existant peut être verrouillé :
+cinq mots de passe faux, puis un sixième essai, disent si un email a un compte, ce que la limite
+`rl:login:ip_email` (10 requêtes par 15 min) permet. La révision précédente le relevait sans le
+trancher : la correction change ce que voit le titulaire d'un compte verrouillé.
+
+Sur un modèle de `FR-AUTH-04` et de `FR-AUTH-05` tels que la 1.3.0 les écrit, construit avec
+`@authbase/crypto` (`main`, `7055aac`), coûts en usage 19 456 et 65 536 Kio :
+
+| Six mots de passe faux de suite | Réponses 1 à 5            | Réponse 6                                  |
+| :------------------------------ | :------------------------ | :----------------------------------------- |
+| Email avec compte               | `401 INVALID_CREDENTIALS` | `423 ACCOUNT_LOCKED`, `retryAfterSec: 299` |
+| Email sans compte               | `401 INVALID_CREDENTIALS` | `401 INVALID_CREDENTIALS`                  |
+
+La durée distingue aussi. La réponse d'un compte verrouillé part sans aucune vérification Argon2id,
+en moins de 0,1 ms dans le modèle ; celle d'un email inconnu part après la suite de `SEC-03`, soit
+plus de 50 ms. Changer le code de la réponse sans exécuter la suite laisserait le même canal,
+lisible à la durée.
+
+### Décision
+
+Régis KIKI, propriétaire de la spécification, a tranché le 25 décembre 2026 : pendant le
+verrouillage, `login` répond `401 INVALID_CREDENTIALS`, après la même suite de vérifications
+Argon2id que les autres tentatives ; le titulaire d'un compte verrouillé ne voit plus « compte
+verrouillé » ni `retryAfterSec` sur `login`. La décision touche le périmètre produit, et c'est son
+propriétaire qui l'a prise. Elle ne touche aucune décision figée `DEC-01` à `DEC-04`.
+
+Ce qui suit fixe ce que cette décision laissait ouvert.
+
+| Question                                                     | Décision                                                                                   | Raison                                                                                                                                                                                                      |
+| :----------------------------------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Le verrouillage reste-t-il en base ?                         | Oui. `failed_login_attempts`, `locked_until` et les seuils 5, 10 et 15 ne changent pas     | Le verrouillage reste la défense contre la force brute (S-01). Seule sa réponse change                                                                                                                      |
+| La suite Argon2id s'exécute-t-elle pendant le verrouillage ? | Oui, en entier ; le verrouillage n'est évalué qu'après la dernière vérification            | Sans elle, la durée dit ce que le code ne dit plus. Je n'ai pas trouvé de raison de ne pas le faire : voir « Calcul », plus bas                                                                             |
+| Que vaut le bon mot de passe pendant le verrouillage ?       | Rien : `401`, comme un mot de passe faux. Le résultat de la vérification n'est pas utilisé | C'est ce qui fait du verrouillage un verrouillage : un essai, même juste, n'apprend rien à celui qui le fait                                                                                                |
+| Le compteur bouge-t-il pendant le verrouillage ?             | Non : ni `failed_login_attempts`, ni `locked_until`                                        | C'est le comportement de la 1.3.0, où le hash n'était pas vérifié. Compter ces tentatives déplacerait les seuils et prolongerait le verrouillage du titulaire qui réessaie ; rien n'a été décidé en ce sens |
+| L'événement `auth.account_locked`                            | Toujours émis, au franchissement d'un seuil                                                | Inchangé                                                                                                                                                                                                    |
+| Le journal d'une tentative pendant le verrouillage           | `auth.login_failed` avec `reason: "account_locked"`, valeur nouvelle                       | Le support et la détection doivent voir ce que la réponse ne montre plus                                                                                                                                    |
+| L'alerte email                                               | Elle reste, et reste en Phase 2. Elle est envoyée hors du traitement de la requête         | Elle devient le seul moyen pour le titulaire d'apprendre le verrouillage. Envoyée pendant la requête, elle allongerait la tentative qui franchit un seuil, ce qui n'arrive que pour un compte existant      |
+| Le code `ACCOUNT_LOCKED` et le statut `423`                  | Retirés du catalogue : plus aucun endpoint ne les renvoie                                  | Voir « Où `423` était déclaré », plus bas                                                                                                                                                                   |
+
+**Calcul.** La 1.3.0 justifiait l'absence de vérification par l'épuisement du processeur. Cette
+économie ne valait que pour un compte existant et verrouillé : une tentative sur un email inconnu
+exécute déjà la suite, et c'est elle que choisit qui veut faire calculer le serveur. Le travail
+maximal d'une requête ne change donc pas. Ce qui le borne reste ce qui le bornait : les limites de
+débit de la section 6.3, appliquées avant tout hachage, et la file bornée des vérifications (D-01).
+Une tentative sur un compte verrouillé coûte désormais ce que coûte une tentative sur un email
+inconnu, pas plus.
+
+**Ordre d'évaluation.** Après la dernière vérification : l'existence du compte, puis son
+verrouillage, puis le résultat, puis le statut. Le verrouillage passe avant toute autre issue : un
+compte verrouillé dont le mot de passe est juste ne reçoit ni session, ni challenge MFA, ni
+`403 EMAIL_NOT_VERIFIED` sur la connexion d'interaction.
+
+**État évalué.** La suite dure plusieurs dizaines de millisecondes, et le verrouillage est
+maintenant évalué après elle. Il l'est sur l'état du compte à cet instant, pas sur la ligne lue
+avant les vérifications : l'incrément et la remise à zéro sont des écritures conditionnées à
+l'absence de verrouillage. Sinon, des tentatives lancées ensemble liraient toutes un compte non
+verrouillé, et une seule rafale porterait le compteur au-delà d'un seuil, jusqu'au verrouillage de
+60 min. Déduit ; la connexion n'est pas écrite.
+
+### Où `423` était déclaré
+
+Le retrait a été vérifié endroit par endroit, dans la spécification 1.3.0 et dans
+`@authbase/contracts` (`cursor/p0-contracts-2d95`, `26bdbcc`).
+
+| Endroit                                                                 | Ce qui y est écrit                                                                                                                        | Ce qu'il devient                                                                                                      |
+| :---------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| `FR-AUTH-04`, erreurs des deux routes de connexion                      | `423 ACCOUNT_LOCKED` (avec `retryAfterSec`)                                                                                               | Retiré                                                                                                                |
+| `FR-AUTH-05`                                                            | `423 ACCOUNT_LOCKED` sans re-vérifier le hash                                                                                             | Remplacé                                                                                                              |
+| Section 4.2, catalogue des codes                                        | La ligne `ACCOUNT_LOCKED`, seul code de statut `423`                                                                                      | Ligne retirée : `FR-AUTH-04` et `FR-AUTH-05` étaient ses deux seuls usages                                            |
+| Section 6.4, ligne « Brute-force »                                      | Le test « déclenchement `423` »                                                                                                           | Réécrit                                                                                                               |
+| Section 4.1, inventaire des endpoints                                   | Les réponses `200` seulement                                                                                                              | Rien à changer                                                                                                        |
+| Section 3.4, connexion d'interaction                                    | Ne cite pas `423`, mais ne dit pas qui l'emporte du verrouillage ou de `EMAIL_NOT_VERIFIED`                                               | Une phrase ajoutée                                                                                                    |
+| `@authbase/contracts` : `endpoints.login`, `endpoints.interactionLogin` | `ACCOUNT_LOCKED` parmi les erreurs ; ce sont les deux seuls endpoints qui le déclarent                                                    | Retiré                                                                                                                |
+| `@authbase/contracts` : `errors.ts`, `openapi.json`, `README.md`, tests | `API_ERROR_STATUS.ACCOUNT_LOCKED`, `AccountLockedDetailsSchema`, son entrée dans `API_ERROR_DETAILS_SCHEMAS`, la description d'`ApiError` | Retirés                                                                                                               |
+| Endpoints authentifiés par une session qui redemandent le mot de passe  | `FR-AUTH-08`, `FR-MFA-03`, `FR-ACCT-05` : aucun ne déclare `423`                                                                          | Rien à retirer. Un `423` n'y révélerait aucun compte, la session le prouvant déjà ; la spécification n'en prévoit pas |
+
+Le code est retiré plutôt que gardé en réserve : dans `@authbase/contracts`, les erreurs d'un
+endpoint sont typées par le catalogue (`readonly ApiErrorCode[]`), et un code que le catalogue ne
+connaît pas ne peut être ni déclaré ni renvoyé par inadvertance. S'il fallait un jour verrouiller
+un endpoint authentifié, un amendement le réintroduirait.
+
+### A26 — Sections 2.1 (`FR-AUTH-04`, `FR-AUTH-05`), 3.4, 4.2, 4.4, 6.1 (`SEC-03`, `SEC-13`), 6.4 et 7.2
+
+À appliquer à la version 1.3.0.
+
+**1. `FR-AUTH-04`.** Dans la première cellule, remplacer « la même que le compte existe ou non et
+quel que soit son statut. » par :
+
+> la même que le compte existe ou non, quel que soit son statut et qu'il soit verrouillé ou non.
+
+et « Si valide et `status = 'active'` : » par :
+
+> Si valide, `status = 'active'` et compte non verrouillé (`FR-AUTH-05`) :
+
+Dans la seconde cellule, remplacer « **Erreurs** : `401 INVALID_CREDENTIALS` (email inconnu, mot de
+passe erroné ou compte `suspended`/`deleted` — message strictement identique),
+`423 ACCOUNT_LOCKED` (avec `retryAfterSec`), `429 RATE_LIMITED`. » par :
+
+> **Erreurs** : `401 INVALID_CREDENTIALS` (email inconnu, mot de passe erroné, compte `suspended`/`deleted`, ou compte verrouillé quel que soit alors le mot de passe — même statut, mêmes en-têtes et même corps, `requestId` mis à part), `429 RATE_LIMITED`.
+
+**2. `FR-AUTH-05`.** Dans la première cellule, remplacer « En Phase 2, envoie une alerte email dès
+le premier verrouillage. » par :
+
+> En Phase 2, envoie une alerte email dès le premier verrouillage, hors du traitement de la requête : la réponse ne l'attend pas.
+
+Remplacer toute la seconde cellule (« Pendant `locked_until > now()`, toute tentative sur le compte
+retourne `423 ACCOUNT_LOCKED` sans re-vérifier le hash (évite l'épuisement CPU). Un reset password
+réussi ou une connexion réussie après expiration remet le compteur à `0`. ») par :
+
+> Pendant `locked_until > now()`, toute tentative de connexion sur le compte exécute la suite de vérifications de `SEC-03`, puis échoue avec `401 INVALID_CREDENTIALS`, que le mot de passe soit juste ou faux : la réponse est celle d'un email inconnu, sans `retryAfterSec` ni en-tête `Retry-After`. Le résultat de la vérification n'est pas utilisé : la tentative n'incrémente pas `failed_login_attempts`, ne modifie pas `locked_until`, ne recalcule pas le hash, ne crée ni session ni challenge MFA, et journalise `auth.login_failed` avec `reason: "account_locked"`. Le verrouillage est évalué après la suite, sur l'état du compte à cet instant et non sur celui lu avant les vérifications. Aucune réponse de `login` ne dit qu'un compte est verrouillé, ni pour combien de temps. Un reset password réussi ou une connexion réussie après expiration remet le compteur à `0`.
+
+**3. Section 3.4, étape 3.** Ajouter, en première puce sous « Soumission Login » :
+
+> - Si le compte est verrouillé (`FR-AUTH-05`) → `401 INVALID_CREDENTIALS`, que le mot de passe soit juste ou faux et avant toute autre issue ci-dessous.
+
+**4. Section 4.2.** Supprimer la ligne `ACCOUNT_LOCKED` (`423`). Remplacer l'usage normatif de
+`INVALID_CREDENTIALS` par :
+
+> Identifiants invalides (message unifié pour email inconnu, mauvais mot de passe, compte suspendu/supprimé ou compte verrouillé).
+
+**5. Section 4.4.** Remplacer la ligne `auth.login_failed` par :
+
+```markdown
+| `auth.login_failed` | Échec mot de passe, statut inactif ou tentative pendant un verrouillage | `{ reason: "invalid_credentials" \| "inactive_status" \| "account_locked", failedAttempts? }` |
+```
+
+La ligne `auth.account_locked` ne change pas.
+
+**6. `SEC-03`.** Trois remplacements dans le texte de la 1.3.0 :
+
+- « Toute tentative de connexion qui n'est pas arrêtée par une limite de débit ou par un
+  verrouillage exécute » devient :
+
+  > Toute tentative de connexion qui n'est pas arrêtée par une limite de débit exécute, que le compte soit verrouillé ou non,
+
+- « après cette suite, quel que soit le statut du compte ; » devient :
+
+  > après cette suite, quel que soit le statut du compte et qu'il soit verrouillé ou non ;
+
+- « L'existence du compte, le résultat et le statut ne sont évalués » devient :
+
+  > L'existence du compte, son verrouillage (`FR-AUTH-05`), le résultat et le statut ne sont évalués
+
+**7. `SEC-13`.** Ajouter à la fin de la cellule :
+
+> Sur les deux routes de connexion (`/api/v1/auth/login` et `/api/v1/interactions/:uid/login`), un compte verrouillé répond comme un email inconnu (`FR-AUTH-05`) : ni le statut, ni le corps, ni les en-têtes, ni la suite d'opérations Argon2id ne dépendent du verrouillage.
+
+**8. Section 6.4, ligne « Brute-force & Credential Stuffing ».** Remplacer « `oidc-conformance` :
+déclenchement `423` et `429` vérifiés. » par :
+
+> `oidc-conformance` : verrouillage vérifié (après 5 échecs, le bon mot de passe reçoit le `401` d'un email inconnu, puis ouvre la session à l'expiration) et déclenchement `429` vérifié.
+
+**9. Section 7.2, écran `/login`.** Remplacer « Aucun message distinguant « email inexistant » de
+« mauvais mot de passe ». » par :
+
+> Aucun message distinguant « email inexistant », « mauvais mot de passe » et « compte verrouillé » ; aucun délai d'attente affiché à la suite d'un `401`.
+
+Révision `MINOR` à mon sens (1.4.0) : aucune implémentation ne renvoie `423`, et
+`@authbase/contracts` n'est pas fusionné. L'agent Spécifications en juge.
+
+### Pour `@authbase/contracts`
+
+À faire par l'agent qui tient `cursor/p0-contracts-2d95` ; rien n'y est poussé depuis cette
+branche.
+
+- `src/endpoints.ts` : retirer `'ACCOUNT_LOCKED'` des erreurs de `login` et d'`interactionLogin`.
+- `src/errors.ts` : retirer `ACCOUNT_LOCKED: 423` d'`API_ERROR_STATUS`, `AccountLockedDetailsSchema`
+  et son type, son entrée dans `API_ERROR_DETAILS_SCHEMAS`, et sa mention dans la description
+  d'`ApiErrorSchema`.
+- `src/audit.ts` : `auth.login_failed.reason` devient
+  `z.enum(['invalid_credentials', 'inactive_status', 'account_locked'])`.
+- `README.md` (la ligne qui cite « `retryAfterSec` for a locked account ») et `openapi.json`,
+  régénéré.
+- Tests : ceux d'`errors.test.ts` et d'`endpoints.test.ts` qui citent `ACCOUNT_LOCKED`, celui
+  d'`audit.test.ts` qui fixe la liste des motifs, et V3g ci-dessous.
+
+### Tests que l'implémentation doit avoir
+
+V1f remplace le V1f de la révision précédente. Les autres portent le numéro de la ligne V3 de la
+checklist.
+
+| #   | Cas                                                                                                                                                                                                                                             |
+| :-- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V1f | Compte verrouillé : la suite des vérifications est celle de V1a, avec un mot de passe faux comme avec le bon, que le compte soit actif ou `suspended`                                                                                           |
+| V3a | Réponse : pour un compte verrouillé, avec un mot de passe faux puis avec le bon, le statut, les en-têtes et le corps (`requestId` mis à part) sont ceux d'un email inconnu ; ni `retryAfterSec`, ni `Retry-After`, ni cookie de session         |
+| V3b | État : une tentative pendant le verrouillage ne change ni `failed_login_attempts`, ni `locked_until`, ni `password_hash` ; aucune session, aucun challenge MFA ; une entrée `auth.login_failed` de motif `account_locked`                       |
+| V3c | Six mots de passe faux de suite sur un email avec compte, puis sur un email sans compte : les deux séries de réponses sont identiques ; `auth.account_locked` est émis une fois, à la cinquième tentative                                       |
+| V3d | À l'expiration : le bon mot de passe ouvre la session et remet le compteur à zéro ; un mot de passe faux reprend le compte des échecs où il s'était arrêté (6 après un verrouillage à 5) ; les seuils 10 et 15 sont inchangés                   |
+| V3e | Les deux routes de connexion ; sur celle de l'interaction, un compte verrouillé dont l'email n'est pas vérifié, avec le bon mot de passe, reçoit `401` et non `403 EMAIL_NOT_VERIFIED`, et aucune session n'est posée                           |
+| V3f | Tentatives simultanées avec un mot de passe faux sur un compte sans échec : le compteur s'arrête au seuil (5), `auth.account_locked` est émis une fois ; une tentative avec le bon mot de passe qui s'achève après le verrouillage reçoit `401` |
+| V3g | `@authbase/contracts` : `ACCOUNT_LOCKED` n'est plus un code du catalogue, aucun endpoint ne déclare le statut `423`, et `account_locked` est un motif accepté d'`auth.login_failed`                                                             |
+
+### Ce que la décision coûte, et ce qu'elle ne ferme pas
+
+| Limite                                                                                                                                                                                                                             | Nature                                                                                                                                                                                |
+| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Le titulaire d'un compte verrouillé saisit le bon mot de passe et lit « identifiants invalides », sans savoir pourquoi ni pour combien de temps. Jusqu'à la Phase 2, aucun message ne le lui dit                                   | Conséquence de la décision, assumée par son propriétaire. La réinitialisation du mot de passe lève le verrouillage (`FR-AUTH-07`), et le lien « Mot de passe oublié » est sur l'écran |
+| Le verrouillage volontaire du compte d'un tiers (D-02) devient invisible pour sa victime : au-delà de 15 échecs, une tentative par heure suffit à maintenir le compte verrouillé, et la victime n'y voit que des échecs ordinaires | Aggravé par la décision, en Phase 1 surtout. Même sortie : la réinitialisation remet le compteur à zéro                                                                               |
+| Ce qui entoure les vérifications diffère encore : l'écriture du compteur n'a lieu que pour un compte existant et non verrouillé ; la tentative qui franchit un seuil écrit en plus `locked_until` et `auth.account_locked`         | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1, avec la limite de même nature de la révision précédente                                                             |
+| Un essai juste fait pendant le verrouillage est perdu pour celui qui le fait, attaquant compris : rien ne lui dit que le mot de passe était le bon                                                                                 | Voulu                                                                                                                                                                                 |
+| Un challenge MFA émis avant le verrouillage reste utilisable pendant sa durée de vie (300 s)                                                                                                                                       | Inchangé ; le mot de passe avait été vérifié avant le verrouillage. Hors de cet amendement                                                                                            |
+
+Deux suites possibles, que cet amendement ne prend pas parce qu'elles déplacent le périmètre d'une
+phase ou le texte d'un écran :
+
+- avancer l'alerte email du verrouillage à la Phase 1, où l'envoi d'emails existe déjà (`FR-AUTH-01`,
+  `FR-AUTH-08`) : le titulaire retrouverait, dans sa boîte, l'information que `login` ne donne
+  plus, sans que l'appelant la voie ;
+- faire dire au message d'erreur de l'écran `/login`, le même pour tout `401`, qu'après plusieurs
+  essais il faut attendre ou réinitialiser le mot de passe.
+
+### Vérifications
+
+Exécuté : le modèle de `FR-AUTH-04` et de `FR-AUTH-05`, dans leur rédaction de la 1.3.0 et dans
+celle de A26, avec `@authbase/crypto` de `main` (`7055aac`) et deux coûts en usage. Dans la
+rédaction de la 1.3.0, huit cas donnent trois réponses distinctes et deux suites d'opérations, et
+la sixième réponse sépare un email avec compte d'un email sans compte. Dans celle de A26, les huit
+cas (email inconnu, mot de passe faux à chaque coût, compte verrouillé avec un mot de passe faux
+puis juste, à chaque coût, compte `suspended`, compte verrouillé et `suspended`) donnent une seule
+réponse et une seule suite, `19456+65536` ; les deux séries de six réponses sont identiques ; une
+tentative pendant le verrouillage ne change ni le compteur ni `locked_until` ; à l'expiration, le
+bon mot de passe ouvre la session et remet le compteur à zéro. Le modèle est séquentiel : les
+tentatives simultanées (V3f) ne sont pas exécutées.
+
+Non vérifié : tout ce qui tient au service de connexion, qui n'existe pas. Le modèle est le mien :
+il montre que le texte s'implémente avec ce que `@authbase/crypto` exporte et qu'il ne se contredit
+pas, pas qu'une implémentation le respecte. Les durées de ce modèle ne sont pas exploitables au-delà
+de l'écart entre 0 et 50 ms : la machine de revue était bruyante (médianes dispersées de 6 à 19 ms
+selon la série, sans ordre stable entre les cas). L'écart dû aux écritures en base n'est pas
+mesuré.
