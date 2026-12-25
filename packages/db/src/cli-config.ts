@@ -33,6 +33,102 @@ function isCommand(value: string | undefined): value is CliCommand {
   return COMMANDS.some((command) => command === value);
 }
 
+const DATABASE_URL_SCHEME = /^postgres(?:ql)?:\/\//;
+
+function isHostChar(character: string): boolean {
+  return (
+    character !== ':' &&
+    character !== '/' &&
+    character !== '?' &&
+    character !== '#' &&
+    character !== '@' &&
+    character !== '['
+  );
+}
+
+/** Length of a host at `start`: `[...]`, or a run without `: / ? # @ [`. */
+function hostLength(text: string, start: number): number {
+  if (start >= text.length) {
+    return 0;
+  }
+  if (text[start] === '[') {
+    const close = text.indexOf(']', start + 1);
+    return close === -1 || close === start + 1 ? 0 : close - start + 1;
+  }
+  let index = start;
+  while (index < text.length && isHostChar(text[index] ?? '')) {
+    index += 1;
+  }
+  return index - start;
+}
+
+/** Length of an optional `:digits` port at `start`. */
+function optionalPortLength(text: string, start: number): number {
+  if (text[start] !== ':') {
+    return 0;
+  }
+  let index = start + 1;
+  while (index < text.length && (text[index] ?? '') >= '0' && (text[index] ?? '') <= '9') {
+    index += 1;
+  }
+  return index === start + 1 ? 0 : index - start;
+}
+
+function matchHostPort(text: string, at: number): number | undefined {
+  if (text[at] !== '@') {
+    return undefined;
+  }
+  const host = hostLength(text, at + 1);
+  if (host === 0) {
+    return undefined;
+  }
+  return at + 1 + host + optionalPortLength(text, at + 1 + host);
+}
+
+/**
+ * Index of the `@` that starts the host. Prefer the last `@host[:port]/`;
+ * otherwise an `@host` or `@host:port` at the end of the part before `?` or `#`.
+ */
+function hostDelimiterIndex(rest: string): number | undefined {
+  for (let index = rest.length - 1; index >= 0; index -= 1) {
+    const end = matchHostPort(rest, index);
+    if (end !== undefined && rest[end] === '/') {
+      return index;
+    }
+  }
+
+  const cut = rest.search(/[?#]/);
+  const beforeQuery = cut === -1 ? rest : rest.slice(0, cut);
+  const lastAt = beforeQuery.lastIndexOf('@');
+  if (lastAt === -1) {
+    return undefined;
+  }
+  const end = matchHostPort(beforeQuery, lastAt);
+  return end === beforeQuery.length ? lastAt : undefined;
+}
+
+/**
+ * True when an unencoded "/", "?" or "#" sits before the host delimiter, so
+ * the driver would read the rest of the password as host, port or database.
+ * An "@" that appears only in the database name or the query is left alone.
+ * A URL with no "@" is not refused for this reason.
+ */
+function passwordLeaksPastAuthority(url: string): boolean {
+  const scheme = DATABASE_URL_SCHEME.exec(url);
+  if (scheme === null) {
+    return false;
+  }
+  const rest = url.slice(scheme[0].length);
+  if (!rest.includes('@')) {
+    return false;
+  }
+  const delimiter = hostDelimiterIndex(rest);
+  if (delimiter === undefined) {
+    return false;
+  }
+  return /[/?#]/.test(rest.slice(0, delimiter));
+}
+
 function createClient(url: string, command: CliCommand): pg.Client | undefined {
   try {
     return new pg.Client({ connectionString: url, application_name: `authbase-${command}` });
@@ -99,7 +195,7 @@ export function resolveCliConfig(
   // An unencoded "/", "?" or "#" in the password ends the authority early, so
   // the driver reads the rest of the password as the host, the port or the
   // database, and the printed target then quotes it. Refuse without quoting.
-  if (/^postgres(?:ql)?:\/\/[^@/?#]*[/?#].*@/.test(url)) {
+  if (passwordLeaksPastAuthority(url)) {
     return refuse(
       'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.',
     );

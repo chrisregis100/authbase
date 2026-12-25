@@ -144,6 +144,9 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:4711#${SECRET}@localhost:5432/resetprobe`,
     `postgres://authbase:ab/${SECRET}@localhost:5432/resetprobe`,
     `postgresql://authbase:4711/${SECRET}@db.example.test/resetprobe?sslmode=require`,
+    `postgres://authbase:p@ss/${SECRET}@localhost:5432/authbase`,
+    `postgres://authbase:p@ss?${SECRET}@localhost:5432/authbase`,
+    `postgres://authbase:p@ss#${SECRET}@localhost:5432/authbase`,
   ])('refuses the invalid DATABASE_URL "%s" without echoing it', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -160,6 +163,9 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:4711#${SECRET}@localhost:5432/resetprobe`,
     `postgres://authbase:ab/${SECRET}@localhost:5432/resetprobe`,
     `postgresql://authbase:4711/${SECRET}@db.example.test/resetprobe?sslmode=require`,
+    `postgres://authbase:p@ss/${SECRET}@localhost:5432/authbase`,
+    `postgres://authbase:p@ss?${SECRET}@localhost:5432/authbase`,
+    `postgres://authbase:p@ss#${SECRET}@localhost:5432/authbase`,
   ])('refuses "%s" when an "@" follows the authority, without echoing the password', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -168,6 +174,7 @@ describe('resolveCliConfig', () => {
         'DATABASE_URL has an "@" after the end of its host: percent-encode "/", "?", "#" and "@" in the user name and the password.',
       );
       expect(message).not.toContain(SECRET);
+      expect(message).not.toContain(url);
       expect(message).not.toContain('4711');
     }
   });
