@@ -9,7 +9,7 @@ renvoient au [modèle de menaces](./threat-model.md).
 Une PR est sensible dès qu'elle touche l'un de ces chemins :
 
 - `packages/crypto/**`
-- `apps/idp-api/src/oidc/**`
+- `apps/idp-api/src/oidc/**`, et la route `/oauth/userinfo` où qu'elle soit placée (ADR-0001, E1)
 - `apps/idp-api/src/middleware/**`
 - `apps/idp-api/src/services/{auth,session,jwks,consent}*`
 - `packages/sdk/src/{jwt,jwks,pkce,session}*`
@@ -31,17 +31,17 @@ validation ; tout ajout ou montée de version d'une dépendance d'exécution de 
 
 ## Toujours
 
-| #   | Point de contrôle                                                                                                                                    | Menaces          |
-| :-- | :--------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------- |
-| A1  | Aucun mot de passe, jeton, code, secret ou cookie en clair en base, dans Redis, dans les journaux, dans `audit_logs.metadata` ni dans une réponse.   | I-03 à I-06      |
-| A2  | Toute entrée (corps, requête, paramètres, en-têtes utilisés) est validée par un schéma de `@authbase/contracts` ; aucun schéma local ne le remplace. | T-03, T-11       |
-| A3  | PKCE `S256`, `state`, `nonce` et comparaison exacte de `redirect_uri` sont préservés ; aucun chemin ne les rend facultatifs.                         | S-04, T-04, E-02 |
-| A4  | Cookies `__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax` et protection CSRF vérifiés sur toute route ajoutée ou modifiée.                             | S-02, T-01       |
-| A5  | Un événement du catalogue est émis pour chaque action sensible, par `parseAuditMetadata`, dans la même transaction que la mutation.                  | R-01, R-02       |
-| A6  | Au moins un test négatif (attaque ou échec) couvre le changement, et il échoue si l'on retire la protection.                                         | —                |
-| A7  | Le changement ne s'écarte pas de la spécification ; sinon un ADR existe et la PR le cite.                                                            | —                |
-| A8  | `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `gitleaks` et `pnpm audit` sont verts ; aucun test n'est désactivé ni assoupli.            | I-12, E-10       |
-| A9  | Aucune donnée de test ayant la forme d'un secret réel n'est commitée ; les valeurs d'exemple sont calculées ou manifestement factices.               | I-12             |
+| #   | Point de contrôle                                                                                                                                                                     | Menaces          |
+| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------- |
+| A1  | Aucun mot de passe, jeton, code, secret ou cookie en clair en base, dans Redis, dans les journaux, dans `audit_logs.metadata` ni dans une réponse.                                    | I-03 à I-06      |
+| A2  | Toute entrée (corps, requête, paramètres, en-têtes utilisés) est validée par un schéma de `@authbase/contracts` ; aucun schéma local ne le remplace.                                  | T-03, T-11       |
+| A3  | PKCE `S256`, `state`, `nonce` et comparaison exacte de `redirect_uri` sont préservés ; aucun chemin ne les rend facultatifs.                                                          | S-04, T-04, E-02 |
+| A4  | Cookies `__Host-` (`__Secure-` pour le seul cookie de reprise), `HttpOnly`, `Secure`, `SameSite=Lax`, sans `Domain`, et protection CSRF vérifiés sur toute route ajoutée ou modifiée. | S-02, T-01, T-12 |
+| A5  | Un événement du catalogue est émis pour chaque action sensible, par `parseAuditMetadata`, dans la même transaction que la mutation.                                                   | R-01, R-02       |
+| A6  | Au moins un test négatif (attaque ou échec) couvre le changement, et il échoue si l'on retire la protection.                                                                          | —                |
+| A7  | Le changement ne s'écarte pas de la spécification ; sinon un ADR existe et la PR le cite.                                                                                             | —                |
+| A8  | `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, `gitleaks` et `pnpm audit` sont verts ; aucun test n'est désactivé ni assoupli.                                             | I-12, E-10       |
+| A9  | Aucune donnée de test ayant la forme d'un secret réel n'est commitée ; les valeurs d'exemple sont calculées ou manifestement factices.                                                | I-12             |
 
 ## Cryptographie — `packages/crypto/**`
 
@@ -59,24 +59,27 @@ validation ; tout ajout ou montée de version d'une dépendance d'exécution de 
 
 ## Moteur OIDC — `apps/idp-api/src/oidc/**`
 
-| #   | Point de contrôle                                                                                                                                             | Menaces          |
-| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------- |
-| O1  | `features.devInteractions` désactivé ; enregistrement dynamique, introspection, flux implicite, device flow et CIBA désactivés.                               | E-11             |
-| O2  | `pkce.required` renvoie toujours vrai ; `response_types` vaut `["code"]` ; grants limités à `authorization_code` et `refresh_token`.                          | S-04, T-04, E-11 |
-| O3  | Le document de découverte correspond à la section 3.1, champ par champ.                                                                                       | S-07             |
-| O4  | `redirect_uri` et `post_logout_redirect_uri` comparées exactement ; en production, `findRedirectUriViolation` est appliqué sans l'exception de boucle locale. | T-05, E-02       |
-| O5  | Une erreur sur `client_id` ou `redirect_uri` affiche `/error` et ne redirige jamais vers l'URI reçue ; les paramètres affichés sont échappés.                 | E-02             |
-| O6  | L'adaptateur stocke le digest SHA-256 des identifiants de jetons opaques et retire `jti` de la charge utile (ADR-0001, I3).                                   | I-05             |
-| O7  | `authorization_code` : 60 s, usage unique, rejeu révoquant les jetons émis et journalisé `oidc.code_reuse_blocked`.                                           | S-04             |
-| O8  | Refresh token : rotation à chaque usage, réutilisation révoquant toute la famille dans une transaction, `oidc.refresh_reuse_detected` émis.                   | E-04             |
-| O9  | `id_token.sid` et `access_token.sid` valent `sessions.id` ; une session révoquée fait échouer `prompt=none` et le rafraîchissement.                           | E-05             |
-| O10 | Claims émis : ceux de `claimsForScopes` et rien d'autre ; `role` n'apparaît dans aucun jeton ni dans `userinfo`.                                              | I-09             |
-| O11 | `iss` présent dans toute réponse d'autorisation, erreurs comprises.                                                                                           | S-07             |
-| O12 | Client `disabled` refusé sur `/oauth/authorize` et `/oauth/token` ; compte non vérifié bloqué avant l'émission du code.                                       | E-06, E-07       |
-| O13 | Secret client vérifié par HMAC-SHA-256 poivré en temps constant ; jamais lu ni journalisé en clair.                                                           | S-05             |
-| O14 | `interactionResult` n'est appelé qu'après vérification de la concordance entre `:uid` et le cookie d'interaction, et de la session pour le consentement.      | T-08, E-07       |
-| O15 | `redirectTo` renvoyé au navigateur est le chemin `/oauth/authorize/<uid>`, jamais une URL reçue en entrée.                                                    | E-03             |
-| O16 | Montée de version de `oidc-provider` : notes de version lues, suite `tests/oidc-conformance` rejouée.                                                         | E-10             |
+| #   | Point de contrôle                                                                                                                                                                                                                                                                                                                 | Menaces          |
+| :-- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------- |
+| O1  | `features.devInteractions` désactivé ; enregistrement dynamique, introspection, flux implicite, device flow et CIBA désactivés.                                                                                                                                                                                                   | E-11             |
+| O2  | `pkce.required` renvoie toujours vrai ; `response_types` vaut `["code"]` ; grants limités à `authorization_code` et `refresh_token`.                                                                                                                                                                                              | S-04, T-04, E-11 |
+| O3  | Le document de découverte correspond à la section 3.1, champ par champ.                                                                                                                                                                                                                                                           | S-07             |
+| O4  | `redirect_uri` et `post_logout_redirect_uri` comparées exactement ; en production, `findRedirectUriViolation` est appliqué sans l'exception de boucle locale.                                                                                                                                                                     | T-05, E-02       |
+| O5  | Une erreur sur `client_id` ou `redirect_uri` affiche `/error` et ne redirige jamais vers l'URI reçue ; les paramètres affichés sont échappés.                                                                                                                                                                                     | E-02             |
+| O6  | L'adaptateur stocke le digest SHA-256 des identifiants de jetons opaques et retire `jti` de la charge utile (ADR-0001, I3).                                                                                                                                                                                                       | I-05             |
+| O7  | `authorization_code` : 60 s, usage unique, rejeu révoquant les jetons émis et journalisé `oidc.code_reuse_blocked`.                                                                                                                                                                                                               | S-04             |
+| O8  | Refresh token : rotation à chaque usage, réutilisation révoquant toute la famille dans une transaction, `oidc.refresh_reuse_detected` émis ; expiration recalculée à chaque rotation, `min(émission initiale + 30 jours, maintenant + 14 jours)` (ADR-0001, E5).                                                                  | E-04, E-05       |
+| O9  | `id_token.sid` et `access_token.sid` valent `sessions.id` ; une session révoquée fait échouer `prompt=none` et le rafraîchissement.                                                                                                                                                                                               | E-05             |
+| O10 | Claims émis : ceux de `claimsForScopes` et rien d'autre ; `role` n'apparaît dans aucun jeton ni dans `userinfo`.                                                                                                                                                                                                                  | I-09             |
+| O11 | `iss` présent dans toute réponse d'autorisation, erreurs comprises.                                                                                                                                                                                                                                                               | S-07             |
+| O12 | Client `disabled` refusé sur `/oauth/authorize` et `/oauth/token` ; compte non vérifié bloqué avant l'émission du code.                                                                                                                                                                                                           | E-06, E-07       |
+| O13 | Secret client vérifié par HMAC-SHA-256 poivré en temps constant ; jamais lu ni journalisé en clair.                                                                                                                                                                                                                               | S-05             |
+| O14 | `interactionResult` n'est appelé qu'après vérification de la concordance entre `:uid` et le cookie d'interaction, et de la session pour le consentement.                                                                                                                                                                          | T-08, E-07       |
+| O15 | `redirectTo` renvoyé au navigateur est le chemin `/oauth/authorize/<uid>`, jamais une URL reçue en entrée.                                                                                                                                                                                                                        | E-03             |
+| O16 | Montée de version de `oidc-provider` : notes de version lues, suite `tests/oidc-conformance` rejouée.                                                                                                                                                                                                                             | E-10             |
+| O17 | `/oauth/userinfo` (route d'AuthBase, ADR-0001, E1) : signature vérifiée avec la liste blanche `RS256`, `ES256` et l'`alg` de la clé ; `iss`, `aud` contenant `/oauth/userinfo`, `exp`, `nbf`, scope `openid` ; grant et session `sid` ni révoqués ni expirés ; `401` et `403` avec `WWW-Authenticate`, `Cache-Control: no-store`. | S-12, E-05, I-09 |
+| O18 | Cookie de reprise : `__Secure-authbase_resume`, `HttpOnly`, `Secure`, `SameSite=Lax`, sans `Domain`, `Path=/oauth/authorize/<uid>` ; aucun autre cookie hors préfixe `__Host-` (ADR-0001, E3).                                                                                                                                    | T-12             |
+| O19 | Une interaction remplacée par une demande plus récente du même navigateur répond `404 INTERACTION_NOT_FOUND` ; elle ne reprend jamais la demande d'une autre interaction (ADR-0001, E4).                                                                                                                                          | D-08, T-12       |
 
 ## Intergiciels — `apps/idp-api/src/middleware/**`
 
