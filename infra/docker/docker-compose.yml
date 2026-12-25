@@ -1,0 +1,84 @@
+# AuthBase local development stack. Start it with `pnpm dev:infra`.
+#
+# LOCAL DEVELOPMENT ONLY: every credential below is a throwaway development
+# value. Ports are published on 127.0.0.1 only. Never reuse any of this in a
+# deployed environment.
+name: authbase
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: authbase
+      POSTGRES_PASSWORD: authbase_dev_password
+      POSTGRES_DB: authbase
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready --username=authbase --dbname=authbase']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Redis only holds ephemeral state (OIDC interactions, codes, session cache,
+    # rate limits): persistence is disabled so a restart yields a clean slate.
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.35
+    restart: unless-stopped
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 'true'
+      MP_SMTP_AUTH_ALLOW_INSECURE: 'true'
+      MP_MAX_MESSAGES: '500'
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Single-origin reverse proxy in front of apps/idp-api and apps/web, which run
+  # on the host. Both are served from one origin so the IdP can set `__Host-`
+  # cookies.
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      IDP_API_UPSTREAM: ${IDP_API_UPSTREAM:-host.docker.internal:4000}
+      WEB_UPSTREAM: ${WEB_UPSTREAM:-host.docker.internal:3000}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '127.0.0.1:443:443'
+      - '127.0.0.1:8080:8080'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:2019/config/']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:

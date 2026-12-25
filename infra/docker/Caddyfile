@@ -1,0 +1,42 @@
+# AuthBase single-origin reverse proxy (local development and CI only).
+#
+# Routing mirrors the canonical production rules: the OIDC and API surface goes
+# to apps/idp-api, everything else to apps/web.
+#
+# reverse_proxy forwards request and response headers untouched (Host, Cookie,
+# Set-Cookie, Location, Authorization, Origin, Referer, X-CSRF-Token,
+# X-Request-Id), sets X-Forwarded-For / X-Forwarded-Proto / X-Forwarded-Host from
+# the real connection, and never caches. Keep it that way: no header rewriting,
+# no cache, no compression directives here.
+{
+	skip_install_trust
+
+	# Port 443/udp is not published, so HTTP/3 must not be advertised.
+	servers {
+		protocols h1 h2
+	}
+}
+
+(authbase_origin) {
+	@idp_api path /.well-known/* /oauth/* /api/v1/* /healthz /readyz
+
+	handle @idp_api {
+		reverse_proxy {$IDP_API_UPSTREAM:host.docker.internal:4000}
+	}
+
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:host.docker.internal:3000}
+	}
+}
+
+# Canonical local origin, served with a certificate from Caddy's internal CA.
+https://auth.authbase.local {
+	tls internal
+	import authbase_origin
+}
+
+# Plain HTTP fallback (http://localhost:8080) for headless CI that does not
+# trust the internal CA.
+http://:8080 {
+	import authbase_origin
+}
