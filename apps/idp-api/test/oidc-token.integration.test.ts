@@ -181,7 +181,13 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
       const refreshed = await refresh(origin, tokens.refresh_token);
       expect(refreshed.status).toBe(400);
     }
+    const sessionRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, issued.sessionId));
+    expect(sessionRows[0]?.revokedAt).toBeNull();
     expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
+    expect(await auditEvents(harness)).not.toContain('oidc.refresh_reuse_detected');
   });
 
   it('revokes issued tokens when a consumed code is replayed after Redis expiry', async () => {
@@ -191,8 +197,16 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
     const first = await exchangeCode(origin, issued);
     expect(first.status).toBe(200);
     const tokens = (await first.json()) as TokenResponse;
+    const later = await issueCode(harness, origin, {
+      scope: 'openid profile offline_access',
+      session: issued,
+    });
+    const laterExchange = await exchangeCode(origin, later);
+    expect(laterExchange.status).toBe(200);
+    const laterTokens = (await laterExchange.json()) as TokenResponse;
     const digest = hashOpaqueToken(issued.code);
     await harness.redis.del(`oidc:AuthorizationCode:${digest}`);
+    await harness.redis.del(`oidc:consumed-code:${digest}`);
 
     const replay = await exchangeCode(origin, issued);
     expect(replay.status).toBe(400);
@@ -206,7 +220,42 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
       const refreshed = await refresh(origin, tokens.refresh_token);
       expect(refreshed.status).toBe(400);
     }
+    const laterUserinfo = await fetch(`${origin}/oauth/userinfo`, {
+      headers: { authorization: `Bearer ${laterTokens.access_token}`, ...PROXY_HEADERS },
+    });
+    expect(laterUserinfo.status).toBe(200);
+    if (laterTokens.refresh_token !== undefined) {
+      const laterRefresh = await refresh(origin, laterTokens.refresh_token);
+      expect(laterRefresh.status).toBe(200);
+    }
+    const sessionRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, issued.sessionId));
+    expect(sessionRows[0]?.revokedAt).toBeNull();
     expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
+  });
+
+  it('does not treat a code-reuse revoked refresh as SEC-10 after rotation', async () => {
+    const issued = await issueCode(harness, origin, {
+      scope: 'openid offline_access',
+    });
+    const first = (await (await exchangeCode(origin, issued)).json()) as TokenResponse;
+    expect(first.refresh_token).toEqual(expect.any(String));
+    const rotated = await refresh(origin, first.refresh_token ?? '');
+    expect(rotated.status).toBe(200);
+
+    const replay = await exchangeCode(origin, issued);
+    expect(replay.status).toBe(400);
+
+    const reusedRotated = await refresh(origin, first.refresh_token ?? '');
+    expect(reusedRotated.status).toBe(400);
+    const sessionRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, issued.sessionId));
+    expect(sessionRows[0]?.revokedAt).toBeNull();
+    expect(await auditEvents(harness)).not.toContain('oidc.refresh_reuse_detected');
   });
 
   it('serializes concurrent code exchanges so reuse revocation covers issued tokens', async () => {
@@ -435,6 +484,49 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
     expect(setCookie).not.toContain('__Host-authbase_sid=;');
   });
 
+  it('ends the current session when no-hint logout is confirmed after the cookie changes', async () => {
+    const startedSession = await issueCode(harness, origin, { scope: 'openid' });
+    await exchangeCode(origin, startedSession);
+    const current = await issueCode(harness, origin, { scope: 'openid' });
+    await exchangeCode(origin, current);
+
+    const started = await fetch(`${origin}/oauth/logout`, {
+      redirect: 'manual',
+      headers: { cookie: startedSession.cookie, ...PROXY_HEADERS },
+    });
+    expect(started.status).toBe(303);
+    const pendingId = new URL(started.headers.get('location') ?? '').searchParams.get('logout');
+    const confirm = await fetch(`${origin}/logout/confirm?logout=${pendingId ?? ''}`, {
+      headers: { cookie: current.cookie, ...PROXY_HEADERS },
+    });
+    const html = await confirm.text();
+    const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1];
+    const csrfCookie = cookiePair(confirm.headers.getSetCookie(), '__Host-authbase_csrf');
+    const posted = await fetch(`${origin}/logout/confirm`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: ISSUER,
+        cookie: `${current.cookie}; ${csrfCookie ?? ''}`,
+        ...PROXY_HEADERS,
+      },
+      body: new URLSearchParams({ logout: pendingId ?? '', csrf: csrf ?? '' }),
+    });
+    expect(posted.status).toBe(303);
+
+    const startedRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, startedSession.sessionId));
+    const currentRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, current.sessionId));
+    expect(startedRows[0]?.revokedAt).toBeNull();
+    expect(currentRows[0]?.revokedAt).not.toBeNull();
+  });
+
   it('requires confirmation when logout has no valid id_token_hint', async () => {
     const issued = await issueCode(harness, origin, { scope: 'openid' });
     await exchangeCode(origin, issued);
@@ -537,31 +629,34 @@ async function issueCode(
     readonly scope: string;
     readonly clientId?: string;
     readonly secret?: string;
+    readonly session?: IssuedCode;
   },
 ): Promise<IssuedCode> {
   const clientId = input.clientId ?? CLIENT_ID;
   const secret =
     input.secret === undefined && input.clientId === undefined ? CLIENT_SECRET : input.secret;
-  const email = `oidc-token-${newId()}@example.com`;
-  const userId = newId();
-  const sessionId = newId();
-  const sessionToken = generateOpaqueToken();
-  const passwordHash = await hashPassword(TEST_PASSWORD, { memoryCostKiB: 19456 });
-  await harness.database.db.insert(users).values({
-    id: userId,
-    email,
-    emailVerifiedAt: new Date(),
-    passwordHash,
-    name: 'OIDC Token User',
-    status: 'active',
-  });
-  await harness.database.db.insert(sessions).values({
-    id: sessionId,
-    userId,
-    tokenHash: hashOpaqueToken(sessionToken),
-    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-    amr: ['pwd'],
-  });
+  const email = input.session?.email ?? `oidc-token-${newId()}@example.com`;
+  const userId = input.session?.userId ?? newId();
+  const sessionId = input.session?.sessionId ?? newId();
+  const sessionToken = input.session?.cookie.split('=')[1] ?? generateOpaqueToken();
+  if (input.session === undefined) {
+    const passwordHash = await hashPassword(TEST_PASSWORD, { memoryCostKiB: 19456 });
+    await harness.database.db.insert(users).values({
+      id: userId,
+      email,
+      emailVerifiedAt: new Date(),
+      passwordHash,
+      name: 'OIDC Token User',
+      status: 'active',
+    });
+    await harness.database.db.insert(sessions).values({
+      id: sessionId,
+      userId,
+      tokenHash: hashOpaqueToken(sessionToken),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      amr: ['pwd'],
+    });
+  }
 
   const runtime = await getProviderRuntime({
     env: harness.env,

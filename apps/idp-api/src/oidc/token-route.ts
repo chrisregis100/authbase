@@ -21,6 +21,8 @@ import {
 } from './token-security.js';
 
 const TOKEN_LIMIT = { limit: 60, windowMs: 60_000 };
+const TOKEN_LOCK_TTL_SEC = 60;
+const TOKEN_LOCK_WAIT_MS = 30_000;
 
 export interface TokenRequestSnapshot {
   readonly body: string;
@@ -98,8 +100,9 @@ export async function withTokenEndpointLock<T>(
 ): Promise<T> {
   const key = `oidc:token-lock:${lockId}`;
   const token = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    const acquired = await redis.set(key, token, 'EX', 15, 'NX');
+  const deadline = Date.now() + TOKEN_LOCK_WAIT_MS;
+  while (Date.now() < deadline) {
+    const acquired = await redis.set(key, token, 'EX', TOKEN_LOCK_TTL_SEC, 'NX');
     if (acquired === 'OK') {
       try {
         return await run();
@@ -112,7 +115,7 @@ export async function withTokenEndpointLock<T>(
     }
     await sleep(25);
   }
-  throw new ApiRequestError('RATE_LIMITED');
+  throw new ApiRequestError('SERVICE_UNAVAILABLE');
 }
 
 function sleep(ms: number): Promise<void> {

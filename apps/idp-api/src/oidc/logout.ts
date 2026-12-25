@@ -99,7 +99,7 @@ export async function handleLogout(c: Context<AppEnv>): Promise<Response> {
   const pendingId = generateOpaqueToken();
   const pending: PendingLogout = {
     ...request,
-    sid: hintSid ?? (await currentSessionId(c)),
+    sid: hintSid,
     subject: hintSubject,
   };
   await c
@@ -171,7 +171,10 @@ export async function handleLogoutConfirmPost(c: Context<AppEnv>): Promise<Respo
     return oauthError(c, 400, 'invalid_request');
   }
   await c.get('redis').del(`oidc:logout:${pendingId}`);
-  await destroyCurrentSession(c, { hintedSid: pending.sid, hintedSubject: pending.subject });
+  await destroyCurrentSession(c, {
+    hintedSid: pending.idTokenHint === undefined ? undefined : pending.sid,
+    hintedSubject: pending.idTokenHint === undefined ? undefined : pending.subject,
+  });
   if (pending.postLogoutRedirectUri !== undefined) {
     return redirectAfterLogout(c, pending.postLogoutRedirectUri, pending.state);
   }
@@ -353,19 +356,6 @@ async function readPendingLogout(
   } catch {
     return undefined;
   }
-}
-
-async function currentSessionId(c: Context<AppEnv>): Promise<string | undefined> {
-  const token = readSessionToken(c);
-  if (token === undefined) {
-    return undefined;
-  }
-  const loaded = await loadSessionByToken({
-    db: c.get('db'),
-    redis: c.get('redis'),
-    token,
-  });
-  return loaded?.session.id;
 }
 
 async function loadSessionById(db: Database, sessionId: string) {

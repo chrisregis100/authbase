@@ -1,6 +1,6 @@
 import { hashOpaqueToken } from '@authbase/crypto';
-import { authorizationCodes, refreshTokens, sessions, type Database } from '@authbase/db';
-import { and, eq, isNull } from 'drizzle-orm';
+import { authorizationCodes, refreshTokens, type Database } from '@authbase/db';
+import { and, asc, eq, gt, gte, isNull, lt, lte } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
 
@@ -75,10 +75,13 @@ export async function detectRefreshReuse(input: {
   if (row === undefined) {
     return undefined;
   }
+  if (row.revokedReason === 'code_reuse_detected') {
+    return undefined;
+  }
   if (row.rotatedAt !== null) {
     return row;
   }
-  if (row.revokedReason === 'reuse_detected' || row.revokedReason === 'code_reuse_detected') {
+  if (row.revokedReason === 'reuse_detected') {
     return row;
   }
   return undefined;
@@ -177,6 +180,22 @@ async function revokeIssuedTokensForConsumedCode(input: {
   if (row === undefined || row.consumedAt === null) {
     return;
   }
+  const laterConsumed = await input.db
+    .select({ consumedAt: authorizationCodes.consumedAt })
+    .from(authorizationCodes)
+    .where(
+      and(
+        eq(authorizationCodes.sessionId, row.sessionId),
+        eq(authorizationCodes.clientId, row.clientId),
+        eq(authorizationCodes.userId, row.userId),
+        gt(authorizationCodes.consumedAt, row.consumedAt),
+      ),
+    )
+    .orderBy(asc(authorizationCodes.consumedAt))
+    .limit(1);
+  const windowStart = new Date(row.consumedAt.getTime() - 2_000);
+  const laterConsumedAt = laterConsumed[0]?.consumedAt ?? null;
+  const windowEnd = laterConsumedAt ?? new Date(row.consumedAt.getTime() + 60_000);
   const issued = await input.db
     .select({ familyId: refreshTokens.familyId })
     .from(refreshTokens)
@@ -185,15 +204,14 @@ async function revokeIssuedTokensForConsumedCode(input: {
         eq(refreshTokens.sessionId, row.sessionId),
         eq(refreshTokens.clientId, row.clientId),
         eq(refreshTokens.userId, row.userId),
+        gte(refreshTokens.createdAt, windowStart),
+        laterConsumedAt === null
+          ? lte(refreshTokens.createdAt, windowEnd)
+          : lt(refreshTokens.createdAt, windowEnd),
       ),
     );
   const familyIds = [...new Set(issued.map((token) => token.familyId))];
   for (const familyId of familyIds) {
-    await revokeRefreshFamily({
-      db: input.db,
-      familyId,
-      reason: 'code_reuse_detected',
-    });
     const grantId = await findGrantIdForFamily(input.redis, familyId);
     if (grantId !== undefined) {
       await revokeGrantArtifacts({
@@ -202,18 +220,12 @@ async function revokeIssuedTokensForConsumedCode(input: {
         grantId,
         reason: 'code_reuse_detected',
       });
+      continue;
     }
-  }
-  const sessionRows = await input.db
-    .select()
-    .from(sessions)
-    .where(and(eq(sessions.id, row.sessionId), isNull(sessions.revokedAt)))
-    .limit(1);
-  if (sessionRows[0] !== undefined) {
-    await revokeSessionForReuse({
+    await revokeRefreshFamily({
       db: input.db,
-      redis: input.redis,
-      sessionId: row.sessionId,
+      familyId,
+      reason: 'code_reuse_detected',
     });
   }
 }
