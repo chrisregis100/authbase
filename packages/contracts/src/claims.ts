@@ -42,6 +42,15 @@ export const IdTokenClaimsSchema = z.object({
 });
 export type IdTokenClaims = z.infer<typeof IdTokenClaimsSchema>;
 
+/**
+ * Claims of the `access_token` (specification, section 3.2). The `/oauth/userinfo` route of
+ * AuthBase validates them with this schema once it has verified the signature; it must then
+ * check `iss`, that `aud` holds `/oauth/userinfo`, `exp`, `nbf` and the `openid` scope (section
+ * 3.1; ADR-0001, E1).
+ *
+ * `jti` is the opaque identifier the OIDC engine generates, which is also its revocation key. It
+ * is not a UUIDv7, unlike the `jti` of the `logout_token` (ADR-0001, E2).
+ */
 export const AccessTokenClaimsSchema = z.object({
   iss: z.string().min(1),
   sub: UuidV7Schema,
@@ -50,7 +59,7 @@ export const AccessTokenClaimsSchema = z.object({
   exp: EpochSecondsSchema,
   iat: EpochSecondsSchema,
   nbf: EpochSecondsSchema,
-  jti: UuidV7Schema,
+  jti: z.string().min(1),
   scope: z.string(),
   sid: UuidV7Schema,
   amr: AmrSchema,

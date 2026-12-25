@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AuthBase SSO internal API",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Endpoints served by `apps/idp-api` to `apps/web`. The OAuth 2.0 and OpenID Connect endpoints (`/oauth/*`, `/.well-known/*`) are described by their own specifications."
   },
   "servers": [

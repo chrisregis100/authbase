@@ -109,7 +109,7 @@ describe('token claims (specification, section 3.2)', () => {
       exp: now + 300,
       iat: now,
       nbf: now,
-      jti: USER_ID,
+      jti: 'engine-generated-id',
       scope: 'openid profile',
       sid: USER_ID,
       amr: ['pwd', 'otp'],
@@ -117,5 +117,26 @@ describe('token claims (specification, section 3.2)', () => {
     expect(AccessTokenClaimsSchema.parse(claims)).toEqual(claims);
     const { client_id: _clientId, ...withoutClient } = claims;
     expect(AccessTokenClaimsSchema.safeParse(withoutClient).success).toBe(false);
+  });
+
+  it('accepts the opaque jti of the OIDC engine in the access token, and its audiences', () => {
+    const claims = {
+      iss: 'https://auth.example.com',
+      sub: USER_ID,
+      aud: ['demo-app-1', 'https://auth.example.com/oauth/userinfo'],
+      client_id: 'demo-app-1',
+      exp: now + 300,
+      iat: now,
+      nbf: now,
+      jti: 'engine-generated-id',
+      scope: 'openid',
+      sid: USER_ID,
+      amr: ['pwd'],
+    };
+    expect(AccessTokenClaimsSchema.parse(claims)).toEqual(claims);
+    expect(AccessTokenClaimsSchema.parse({ ...claims, jti: USER_ID }).jti).toBe(USER_ID);
+    expect(AccessTokenClaimsSchema.safeParse({ ...claims, jti: '' }).success).toBe(false);
+    const { jti: _jti, ...withoutJti } = claims;
+    expect(AccessTokenClaimsSchema.safeParse(withoutJti).success).toBe(false);
   });
 });

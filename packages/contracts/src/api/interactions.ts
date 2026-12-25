@@ -53,7 +53,8 @@ export type GetInteractionResponse = z.infer<typeof GetInteractionResponseSchema
 
 /**
  * Tells the browser to resume the authorization request. `redirectTo` is always the same-origin
- * resume path of the OIDC engine, so it is safe to pass to `window.location.assign`.
+ * resume path of the OIDC engine, so it is safe to pass to `window.location.assign`. It is also
+ * the `Path` of the resume cookie (`COOKIE_NAMES.*.resume`), sent on that navigation only.
  */
 export const InteractionRedirectResponseSchema = z
   .object({

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Version of the normative specification these contracts implement. */
-export const SPEC_VERSION = '1.0.0';
+export const SPEC_VERSION = '1.1.0';
 
 export const UuidV7Schema = z.uuidv7();
 
@@ -83,17 +83,24 @@ export const NAME_MAX_LENGTH = 100;
 /** Display name of a user or of an OAuth client: 1 to 100 characters once trimmed. */
 export const NameSchema = z.string().trim().min(1).max(NAME_MAX_LENGTH);
 
-/** Cookie names mandated by `SEC-06`; the `insecure` set is the HTTP-only development fallback. */
+/**
+ * Cookie names mandated by `SEC-06`; the `insecure` set is the HTTP-only development fallback.
+ * `resume` is the cookie the OIDC engine reads when the browser returns to
+ * `/oauth/authorize/<uid>`. Its `Path` is that very path, which the `__Host-` prefix forbids: it
+ * is the only cookie outside that prefix (specification, section 3.4; ADR-0001, E3).
+ */
 export const COOKIE_NAMES = {
   secure: {
     session: '__Host-authbase_sid',
     interaction: '__Host-authbase_interaction',
     csrf: '__Host-authbase_csrf',
+    resume: '__Secure-authbase_resume',
   },
   insecure: {
     session: 'authbase_sid',
     interaction: 'authbase_interaction',
     csrf: 'authbase_csrf',
+    resume: 'authbase_resume',
   },
 } as const;
 

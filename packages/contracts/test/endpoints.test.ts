@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { API_ERROR_STATUS, buildPath, ENDPOINT_TAGS, endpoints } from '../src/index.js';
+import {
+  API_ERROR_STATUS,
+  buildPath,
+  COOKIE_NAMES,
+  ENDPOINT_TAGS,
+  endpoints,
+  InteractionRedirectResponseSchema,
+  SPEC_VERSION,
+} from '../src/index.js';
 import type { EndpointAuthRequirement, EndpointContract } from '../src/index.js';
 
 /**
@@ -241,5 +249,48 @@ describe('buildPath', () => {
 
   it('throws when a parameter is missing', () => {
     expect(() => buildPath(endpoints.getClient.path, {})).toThrow('Missing path parameter: id');
+  });
+});
+
+describe('cookies (SEC-06, specification 1.1.0)', () => {
+  it('implements version 1.1.0 of the specification', () => {
+    expect(SPEC_VERSION).toBe('1.1.0');
+  });
+
+  it('names the session, interaction, CSRF and resume cookies', () => {
+    expect(COOKIE_NAMES).toEqual({
+      secure: {
+        session: '__Host-authbase_sid',
+        interaction: '__Host-authbase_interaction',
+        csrf: '__Host-authbase_csrf',
+        resume: '__Secure-authbase_resume',
+      },
+      insecure: {
+        session: 'authbase_sid',
+        interaction: 'authbase_interaction',
+        csrf: 'authbase_csrf',
+        resume: 'authbase_resume',
+      },
+    });
+  });
+
+  it('keeps every cookie under the __Host- prefix, except the resume cookie', () => {
+    const { resume, ...others } = COOKIE_NAMES.secure;
+    expect(resume.startsWith('__Secure-')).toBe(true);
+    for (const name of Object.values(others)) {
+      expect(name.startsWith('__Host-'), name).toBe(true);
+    }
+  });
+
+  it('names each development cookie after its secure counterpart, without the prefix', () => {
+    for (const [purpose, name] of Object.entries(COOKIE_NAMES.secure)) {
+      const insecure = COOKIE_NAMES.insecure[purpose as keyof typeof COOKIE_NAMES.insecure];
+      expect(name.replace(/^__(?:Host|Secure)-/, ''), purpose).toBe(insecure);
+    }
+  });
+
+  it('resumes an interaction on the path the resume cookie is scoped to', () => {
+    const resume = { status: 'redirect', redirectTo: '/oauth/authorize/Xq3vJ8m2' };
+    expect(InteractionRedirectResponseSchema.parse(resume)).toEqual(resume);
   });
 });
