@@ -18,7 +18,7 @@ import {
 } from './cookies.js';
 import type { CookieRecord } from './cookies.js';
 import { parseSessionPayload, parseTransactionPayload, TRANSACTION_TTL_SEC } from './payloads.js';
-import type { SessionPayload } from './payloads.js';
+import type { SessionPayload, TransactionPayload } from './payloads.js';
 
 const DEFAULT_COOKIE_PREFIX = 'authbase_rp_';
 const DEFAULT_SESSION_TTL_SEC = 14 * 24 * 60 * 60;
@@ -111,20 +111,58 @@ function clearCookieFamily(
   );
 }
 
-function readCookieFamily(
+function listCookieFamily(
   cookies: Map<string, string>,
   prefix: string,
   kind: 'tx' | 'session',
   preferredSecure: boolean,
-): { name: string; envelope: string } | undefined {
+): Array<{ name: string; envelope: string }> {
   const names = [
     cookieBaseName(prefix, kind, preferredSecure),
     cookieBaseName(prefix, kind, !preferredSecure),
   ];
+  const found: Array<{ name: string; envelope: string }> = [];
   for (const name of names) {
     const envelope = readChunkedCookie(cookies, name);
     if (envelope !== undefined) {
-      return { name, envelope };
+      found.push({ name, envelope });
+    }
+  }
+  return found;
+}
+
+function readValidTransactions(
+  cookies: Map<string, string>,
+  prefix: string,
+  preferredSecure: boolean,
+  key: Buffer,
+  nowSec: number,
+): TransactionPayload[] {
+  const transactions: TransactionPayload[] = [];
+  for (const cookie of listCookieFamily(cookies, prefix, 'tx', preferredSecure)) {
+    try {
+      transactions.push(
+        parseTransactionPayload(decryptCookieValue(cookie.envelope, key, cookie.name), nowSec),
+      );
+    } catch {
+      // Try the alternate transaction cookie before giving up.
+    }
+  }
+  return transactions;
+}
+
+function readValidSession(
+  cookies: Map<string, string>,
+  prefix: string,
+  preferredSecure: boolean,
+  key: Buffer,
+  nowSec: number,
+): SessionPayload | undefined {
+  for (const cookie of listCookieFamily(cookies, prefix, 'session', preferredSecure)) {
+    try {
+      return parseSessionPayload(decryptCookieValue(cookie.envelope, key, cookie.name), nowSec);
+    } catch {
+      // Try the alternate session cookie before giving up.
     }
   }
   return undefined;
@@ -166,6 +204,7 @@ export function createAuthBaseNextHandlers(
 
   async function login(request: Request): Promise<Response> {
     const secure = shouldUseSecureCookies(request.url);
+    const cookies = parseCookieHeader(request.headers.get('cookie'));
     const txName = cookieBaseName(prefix, 'tx', secure);
     const authorization = await client.createAuthorizationUrl(options.authorizationParams);
     const nowSec = Math.floor(Date.now() / 1000);
@@ -179,38 +218,32 @@ export function createAuthBaseNextHandlers(
         : { maxAge: options.authorizationParams.maxAge }),
       exp: nowSec + TRANSACTION_TTL_SEC,
     });
-    return redirect(
-      authorization.url,
-      writeEncryptedCookie(txName, payload, key, secure, TRANSACTION_TTL_SEC),
-    );
+    return redirect(authorization.url, [
+      ...clearCookieFamily(prefix, 'tx', cookies, secure),
+      ...writeEncryptedCookie(txName, payload, key, secure, TRANSACTION_TTL_SEC),
+    ]);
   }
 
   async function callback(request: Request): Promise<Response> {
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
     const sessionName = cookieBaseName(prefix, 'session', secure);
-    const transactionCookie = readCookieFamily(cookies, prefix, 'tx', secure);
-    if (transactionCookie === undefined) {
-      return json(400, { error: 'invalid_transaction' });
-    }
-
-    let transaction;
-    try {
-      transaction = parseTransactionPayload(
-        decryptCookieValue(transactionCookie.envelope, key, transactionCookie.name),
-        Math.floor(Date.now() / 1000),
-      );
-    } catch {
-      return json(400, { error: 'invalid_transaction' });
-    }
-    if (!isSafeReturnTo(transaction.returnTo)) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const transactions = readValidTransactions(cookies, prefix, secure, key, nowSec);
+    if (transactions.length === 0) {
       return json(400, { error: 'invalid_transaction' });
     }
 
     const callbackUrl = new URL(request.url);
     const callbackState = callbackUrl.searchParams.get('state') ?? '';
-    if (callbackState === '' || !constantTimeEqual(callbackState, transaction.state)) {
+    const transaction = transactions.find(
+      (candidate) => callbackState !== '' && constantTimeEqual(callbackState, candidate.state),
+    );
+    if (transaction === undefined) {
       return json(400, { error: 'callback_failed' });
+    }
+    if (!isSafeReturnTo(transaction.returnTo)) {
+      return json(400, { error: 'invalid_transaction' });
     }
 
     const clearTx = clearCookieFamily(prefix, 'tx', cookies, secure);
@@ -222,12 +255,12 @@ export function createAuthBaseNextHandlers(
         codeVerifier: transaction.codeVerifier,
         ...(transaction.maxAge === undefined ? {} : { maxAge: transaction.maxAge }),
       });
-      const nowSec = Math.floor(Date.now() / 1000);
+      const sessionNowSec = Math.floor(Date.now() / 1000);
       const session: SessionPayload = {
         tokens: result.tokens,
         user: result.user,
         exp:
-          nowSec +
+          sessionNowSec +
           (result.tokens.refreshToken === undefined ? result.tokens.expiresIn : sessionTtlSec),
       };
       return redirect(transaction.returnTo, [
@@ -238,7 +271,7 @@ export function createAuthBaseNextHandlers(
           JSON.stringify(session),
           key,
           secure,
-          session.exp - nowSec,
+          session.exp - sessionNowSec,
         ),
       ]);
     } catch {
@@ -255,21 +288,17 @@ export function createAuthBaseNextHandlers(
     }
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
-    const sessionCookie = readCookieFamily(cookies, prefix, 'session', secure);
+    const session = readValidSession(cookies, prefix, secure, key, Math.floor(Date.now() / 1000));
     const clearSession = clearCookieFamily(prefix, 'session', cookies, secure);
     let idTokenHint: string | undefined;
-    if (sessionCookie !== undefined) {
-      try {
-        const session = parseSessionPayload(
-          decryptCookieValue(sessionCookie.envelope, key, sessionCookie.name),
-          Math.floor(Date.now() / 1000),
-        );
-        idTokenHint = session.tokens.idToken;
-        if (session.tokens.refreshToken !== undefined) {
+    if (session !== undefined) {
+      idTokenHint = session.tokens.idToken;
+      if (session.tokens.refreshToken !== undefined) {
+        try {
           await client.revokeToken(session.tokens.refreshToken, 'refresh_token');
+        } catch {
+          // Local logout still proceeds if revocation fails.
         }
-      } catch {
-        // Local logout still proceeds if the cookie cannot be read.
       }
     }
     const logoutUrl = await client.createLogoutUrl(
@@ -281,27 +310,18 @@ export function createAuthBaseNextHandlers(
   function session(request: Request): Promise<Response> {
     const secure = shouldUseSecureCookies(request.url);
     const cookies = parseCookieHeader(request.headers.get('cookie'));
-    const sessionCookie = readCookieFamily(cookies, prefix, 'session', secure);
-    if (sessionCookie === undefined) {
-      return Promise.resolve(json(401, { error: 'unauthenticated' }));
-    }
-    try {
-      const payload = parseSessionPayload(
-        decryptCookieValue(sessionCookie.envelope, key, sessionCookie.name),
-        Math.floor(Date.now() / 1000),
-      );
-      return Promise.resolve(
-        json(200, { user: payload.user, expiresAt: payload.tokens.expiresAt }),
-      );
-    } catch {
+    const payload = readValidSession(cookies, prefix, secure, key, Math.floor(Date.now() / 1000));
+    if (payload === undefined) {
+      const hasCookie = listCookieFamily(cookies, prefix, 'session', secure).length > 0;
       return Promise.resolve(
         json(
           401,
           { error: 'unauthenticated' },
-          clearCookieFamily(prefix, 'session', cookies, secure),
+          hasCookie ? clearCookieFamily(prefix, 'session', cookies, secure) : [],
         ),
       );
     }
+    return Promise.resolve(json(200, { user: payload.user, expiresAt: payload.tokens.expiresAt }));
   }
 
   async function backchannelLogout(request: Request): Promise<Response> {

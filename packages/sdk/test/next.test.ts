@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { computeS256CodeChallenge, createAuthBaseClient } from '../src/index.js';
 import {
   createAuthBaseNextHandlers,
+  decryptCookieValue,
+  encryptCookieValue,
   getServerSession,
   withAuthBaseMiddleware,
 } from '../src/next/index.js';
@@ -17,6 +21,24 @@ function cookieHeaderFrom(response: Response): string {
     .map((entry) => entry.split(';', 1)[0] ?? '')
     .filter((entry) => entry !== '' && !entry.endsWith('='))
     .join('; ');
+}
+
+function sessionKey(): Buffer {
+  return createHash('sha256').update(SESSION_SECRET, 'utf8').digest();
+}
+
+function cookieValue(header: string, name: string): string {
+  for (const part of header.split('; ')) {
+    if (part.startsWith(`${name}=`)) {
+      return part.slice(name.length + 1);
+    }
+  }
+  throw new Error(`missing cookie ${name}`);
+}
+
+function rebindCookie(envelope: string, fromName: string, toName: string): string {
+  const key = sessionKey();
+  return encryptCookieValue(decryptCookieValue(envelope, key, fromName), key, toName);
 }
 
 describe('Next.js App Router helpers', () => {
@@ -178,6 +200,91 @@ describe('Next.js App Router helpers', () => {
       },
     });
     expect(serverSession?.user.sub).toBe(USER_SUB);
+  });
+
+  it('falls through a bad preferred session cookie to a valid alternate', async () => {
+    op = await startMockOp();
+    const client = createAuthBaseClient(clientConfig(op));
+    const handlers = createAuthBaseNextHandlers(client, { sessionSecret: SESSION_SECRET });
+    const loginResponse = await handlers.login(new Request('http://127.0.0.1:3001/api/auth/login'));
+    const authorizeUrl = new URL(loginResponse.headers.get('Location') ?? '');
+    const code = op.issueCode({
+      nonce: authorizeUrl.searchParams.get('nonce') ?? '',
+      codeChallenge: authorizeUrl.searchParams.get('code_challenge') ?? '',
+      redirectUri: op.redirectUri,
+    });
+    const callbackResponse = await handlers.callback(
+      new Request(
+        `${op.redirectUri}?code=${code}&state=${authorizeUrl.searchParams.get('state') ?? ''}&iss=${encodeURIComponent(op.issuer)}`,
+        { headers: { cookie: cookieHeaderFrom(loginResponse) } },
+      ),
+    );
+    const sessionHeader = cookieHeaderFrom(callbackResponse);
+    const validAlternate = rebindCookie(
+      cookieValue(sessionHeader, 'authbase_rp_session'),
+      'authbase_rp_session',
+      '__Host-authbase_rp_session',
+    );
+    const mixedCookies = `authbase_rp_session=tampered; __Host-authbase_rp_session=${validAlternate}`;
+    const sessionResponse = await handlers.session(
+      new Request('http://127.0.0.1:3001/api/auth/session', {
+        headers: { cookie: mixedCookies },
+      }),
+    );
+    expect(sessionResponse.status).toBe(200);
+    const sessionBody = (await sessionResponse.json()) as { user: { sub: string } };
+    expect(sessionBody.user.sub).toBe(USER_SUB);
+    expect(sessionResponse.headers.getSetCookie().join('\n')).not.toContain('Max-Age=0');
+  });
+
+  it('completes callback when the preferred transaction cookie is leftover', async () => {
+    op = await startMockOp();
+    const client = createAuthBaseClient(clientConfig(op));
+    const handlers = createAuthBaseNextHandlers(client, {
+      sessionSecret: SESSION_SECRET,
+      defaultReturnTo: '/dashboard',
+    });
+    const firstLogin = await handlers.login(new Request('http://127.0.0.1:3001/api/auth/login'));
+    const secondLogin = await handlers.login(new Request('http://127.0.0.1:3001/api/auth/login'));
+    const authorizeUrl = new URL(secondLogin.headers.get('Location') ?? '');
+    const code = op.issueCode({
+      nonce: authorizeUrl.searchParams.get('nonce') ?? '',
+      codeChallenge: authorizeUrl.searchParams.get('code_challenge') ?? '',
+      redirectUri: op.redirectUri,
+    });
+    const leftoverPreferred = cookieValue(cookieHeaderFrom(firstLogin), 'authbase_rp_tx');
+    const currentAlternate = rebindCookie(
+      cookieValue(cookieHeaderFrom(secondLogin), 'authbase_rp_tx'),
+      'authbase_rp_tx',
+      '__Host-authbase_rp_tx',
+    );
+    const callbackResponse = await handlers.callback(
+      new Request(
+        `${op.redirectUri}?code=${code}&state=${authorizeUrl.searchParams.get('state') ?? ''}&iss=${encodeURIComponent(op.issuer)}`,
+        {
+          headers: {
+            cookie: `authbase_rp_tx=${leftoverPreferred}; __Host-authbase_rp_tx=${currentAlternate}`,
+          },
+        },
+      ),
+    );
+    expect(callbackResponse.status).toBe(302);
+    expect(callbackResponse.headers.get('Location')).toBe('/dashboard');
+  });
+
+  it('expires leftover alternate transaction cookies on login', async () => {
+    op = await startMockOp();
+    const client = createAuthBaseClient(clientConfig(op));
+    const handlers = createAuthBaseNextHandlers(client, { sessionSecret: SESSION_SECRET });
+    const loginResponse = await handlers.login(
+      new Request('http://127.0.0.1:3001/api/auth/login', {
+        headers: { cookie: '__Host-authbase_rp_tx=leftover' },
+      }),
+    );
+    const setCookie = loginResponse.headers.getSetCookie().join('\n');
+    expect(setCookie).toContain('__Host-authbase_rp_tx=');
+    expect(setCookie).toContain('Max-Age=0');
+    expect(cookieHeaderFrom(loginResponse)).toContain('authbase_rp_tx=');
   });
 
   it('rejects a cross-site logout navigation', async () => {
