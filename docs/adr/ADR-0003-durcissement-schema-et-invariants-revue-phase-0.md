@@ -1,13 +1,13 @@
 # ADR-0003 — Durcissement du schéma et des invariants après la revue de la Phase 0
 
-| Champ         | Valeur                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| :------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée. A26 touche le périmètre produit : décidé par Régis KIKI le 25 décembre 2026                                                                                                                                                                                                                                                                                                                                 |
-| Date          | 25 décembre 2026                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), et A25 ([révision sur le coût Argon2](#révision-du-25-décembre-2026--coût-argon2-et-canal-temporel-de-la-connexion)), à appliquer à la version 1.2.0, soit 1.3.0. Amendement A26 ([révision sur le verrouillage](#révision-du-25-décembre-2026--verrouillage-et-énumération-par-login)), à appliquer à la version 1.3.0 |
-| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` et remarque de relecture sur la PR #5 pour les révisions ; décision de Régis KIKI sur le verrouillage pour A26                                                                                                                                                                                                                                                                               |
+| Champ         | Valeur                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée. A26 touche le périmètre produit : décidé par Régis KIKI le 25 décembre 2026. A27 est l'amendement séparé de la course au changement de mot de passe : décidé par Régis KIKI le 25 décembre 2026                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Date          | 25 décembre 2026                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), et A25 ([révision sur le coût Argon2](#révision-du-25-décembre-2026--coût-argon2-et-canal-temporel-de-la-connexion)), à appliquer à la version 1.2.0, soit 1.3.0. Amendement A26 ([révision sur le verrouillage](#révision-du-25-décembre-2026--verrouillage-et-énumération-par-login)), à appliquer à la version 1.3.0, soit 1.4.0. Amendement A27 ([révision sur la course au changement de mot de passe](#révision-du-25-décembre-2026--course-entre-connexion-et-changement-de-mot-de-passe)), à appliquer à la version 1.4.0 |
+| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` et remarque de relecture sur la PR #5 pour les révisions ; décision de Régis KIKI sur le verrouillage pour A26 ; décision de Régis KIKI sur la course au changement de mot de passe pour A27                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## Contexte
 
@@ -950,3 +950,178 @@ n'a pas été essayé. Les durées de ce modèle ne sont pas exploitables au-del
 de l'écart entre 0 et 50 ms : la machine de revue était bruyante (médianes dispersées de 6 à 19 ms
 selon la série, sur quatre séries, sans ordre stable entre les cas). L'écart dû aux écritures en base n'est pas
 mesuré.
+
+## Révision du 25 décembre 2026 — course entre connexion et changement de mot de passe
+
+Régis KIKI a tranché : cette course est l'amendement séparé A27. A26 reste le verrouillage
+(`FR-AUTH-05`, `SEC-13`) et n'est pas réécrit ici.
+
+### Constat
+
+A26 décide l'issue d'une connexion par une écriture conditionnelle. La réussite remet le compteur à
+zéro seulement si le compte est alors `active` et non verrouillé ; ni session ni challenge MFA n'est
+créé sans cette écriture, et le hash recalculé n'est écrit que par elle. Cette condition ne lit pas
+`password_hash`.
+
+Une connexion qui a vérifié un mot de passe peut donc s'achever après une réinitialisation
+(`FR-AUTH-07`) ou un changement (`FR-AUTH-08`). L'écriture de réussite actuelle, conditionnée
+seulement à un compte `active` et non verrouillé, peut alors ouvrir une session que la
+réinitialisation vient de révoquer, et, si le hash est recalculé, réécrire l'ancien mot de passe
+par-dessus le nouveau.
+
+Le constat voisin, déjà écrit sous A26, le disait : reproduit sur PostgreSQL avec l'instruction de
+réussite de A26, la session est ouverte, alors que `FR-AUTH-07` vient de révoquer les autres ; et
+si le hash est recalculé (A25), l'instruction écrit le hash de l'ancien mot de passe par-dessus le
+nouveau, ce qui annule la réinitialisation. Une condition de plus dans la même instruction,
+`password_hash` égal au hash vérifié, refuse les deux (reproduit). A26 ne l'écrivait pas.
+
+### Décision
+
+Régis KIKI, propriétaire de la spécification, a tranché le 25 décembre 2026 : l'écriture de
+réussite de connexion exige aussi que `password_hash` soit égal au hash que cette tentative a
+vérifié. Si l'écriture ne modifie aucune ligne, la réponse est `401 INVALID_CREDENTIALS` ; ni
+session, ni challenge MFA, ni hash recalculé. La décision ne touche aucune décision figée
+`DEC-01` à `DEC-04`. Elle ne change pas ce que voit un titulaire dont le mot de passe n'a pas
+changé pendant la tentative.
+
+Ce qui suit fixe ce que cette décision laissait ouvert.
+
+| Question                                   | Décision                                                                                 | Raison                                                                                            |
+| :----------------------------------------- | :--------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| Quelle valeur comparer ?                   | Le `password_hash` lu pour cette tentative, celui que la suite de `SEC-03` a vérifié     | C'est le hash de l'ancien mot de passe si une réinitialisation ou un changement a eu lieu ensuite |
+| Où poser la condition ?                    | Dans la même instruction de réussite que A26, avec `active` et l'absence de verrouillage | Une lecture suivie d'écritures laisserait la même fenêtre que le verrouillage                     |
+| Que faire si aucune ligne n'est modifiée ? | `401 INVALID_CREDENTIALS` ; ni session, ni challenge MFA, ni hash recalculé              | La tentative n'a plus le mot de passe courant ; la réponse est celle d'un échec ordinaire         |
+| La suite Argon2id change-t-elle ?          | Non                                                                                      | La course se joue après les vérifications, à l'écriture                                           |
+| Le verrouillage de A26 change-t-il ?       | Non                                                                                      | A26 reste `FR-AUTH-05` et `SEC-13`                                                                |
+
+**Écriture de réussite.** Une seule instruction, conditionnée à ce que le compte soit alors
+`active`, non verrouillé, et que `password_hash` soit égal au hash que cette tentative a vérifié,
+remet le compteur à zéro et écrit le hash recalculé s'il y en a un. La session n'est créée que si
+cette instruction a modifié la ligne, et dans la même transaction ; le challenge MFA, qui est dans
+Redis, n'est créé qu'après elle. Si elle ne modifie aucune ligne, la réponse est
+`401 INVALID_CREDENTIALS`.
+
+### A27 — Sections 2.1 (`FR-AUTH-04`, `FR-AUTH-05`, `FR-AUTH-07`, `FR-AUTH-08`), 3.4 et 6.1 (`SEC-03`)
+
+À appliquer à la version 1.4.0.
+
+**1. `FR-AUTH-04`.** Dans la première cellule, remplacer « Si valide, `status = 'active'` et compte
+non verrouillé (`FR-AUTH-05`) : remet `failed_login_attempts = 0` et `locked_until = NULL` et
+recalcule le hash au coût configuré s'il en diffère (`SEC-03`). » par :
+
+> Si valide, `status = 'active'`, compte non verrouillé (`FR-AUTH-05`) et `password_hash` égal au hash que cette tentative a vérifié : remet `failed_login_attempts = 0` et `locked_until = NULL` et recalcule le hash au coût configuré s'il en diffère (`SEC-03`). Cette remise à zéro n'a lieu que par l'écriture de réussite de `FR-AUTH-05`.
+
+Dans la seconde cellule, remplacer « **Erreurs** : `401 INVALID_CREDENTIALS` (email inconnu, mot de
+passe erroné, compte `suspended`/`deleted`, ou compte verrouillé quel que soit alors le mot de
+passe — même statut, mêmes en-têtes et même corps, `requestId` mis à part), `429 RATE_LIMITED`. »
+par :
+
+> **Erreurs** : `401 INVALID_CREDENTIALS` (email inconnu, mot de passe erroné, compte `suspended`/`deleted`, compte verrouillé quel que soit alors le mot de passe, ou écriture de réussite refusée parce que `password_hash` n'est plus celui que la tentative a vérifié — même statut, mêmes en-têtes et même corps, `requestId` mis à part), `429 RATE_LIMITED`.
+
+**2. `FR-AUTH-05`.** Dans la seconde cellule, remplacer « pour une réussite, une remise à zéro
+conditionnée à ce que le compte soit alors `active` et non verrouillé. » par :
+
+> pour une réussite, une remise à zéro conditionnée à ce que le compte soit alors `active`, non verrouillé, et que `password_hash` soit égal au hash que cette tentative a vérifié.
+
+Le reste de la cellule, y compris « Si cette écriture ne modifie aucune ligne, la réponse est
+`401 INVALID_CREDENTIALS` », ne change pas : l'écriture y désigne désormais celle qui porte aussi
+la condition sur `password_hash`.
+
+**3. `FR-AUTH-07`.** Ajouter à la fin de la première cellule :
+
+> Une connexion qui a vérifié l'ancien mot de passe et dont l'écriture de réussite s'achève après cette mise à jour de `password_hash` ne crée ni session ni challenge MFA et n'écrit pas de hash recalculé (`FR-AUTH-04`, `FR-AUTH-05`).
+
+**4. `FR-AUTH-08`.** Ajouter à la fin de la première cellule :
+
+> Une connexion qui a vérifié l'ancien mot de passe et dont l'écriture de réussite s'achève après cette mise à jour de `password_hash` ne crée ni session ni challenge MFA et n'écrit pas de hash recalculé (`FR-AUTH-04`, `FR-AUTH-05`).
+
+**5. Section 3.4, étape 3.** Ajouter, en deuxième puce sous « Soumission Login », après la puce du
+verrouillage :
+
+> - Si l'écriture de réussite ne modifie aucune ligne parce que `password_hash` n'est plus celui que la tentative a vérifié (`FR-AUTH-04`, `FR-AUTH-05`) → `401 INVALID_CREDENTIALS`, sans session ni challenge MFA.
+
+**6. `SEC-03`.** Remplacer « À la connexion réussie, un hash dont le coût diffère du coût configuré
+est recalculé au coût configuré. » par :
+
+> À la connexion réussie, un hash dont le coût diffère du coût configuré est recalculé au coût configuré, et n'est écrit que par l'écriture de réussite de `FR-AUTH-05`, qui exige que `password_hash` soit encore celui que la tentative a vérifié.
+
+Révision `MINOR` à mon sens (1.5.0) : aucune implémentation de la connexion n'existe. L'agent
+Spécifications en juge.
+
+### Tests que l'implémentation doit avoir
+
+| #    | Cas                                                                                                                                                                                                                                            |
+| :--- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V16a | Connexion avec l'ancien mot de passe, dont les vérifications s'achèvent après une réinitialisation (`FR-AUTH-07`) : `401 INVALID_CREDENTIALS`, aucune session, aucun challenge MFA, `password_hash` égal à celui écrit par la réinitialisation |
+| V16b | Même cas, avec un hash dont le coût diffère du coût configuré : le hash recalculé de l'ancien mot de passe n'est pas écrit par-dessus le nouveau                                                                                               |
+| V16c | Même cas après un changement de mot de passe (`FR-AUTH-08`) : `401`, aucune session nouvelle, le hash reste celui du changement, la session courante tournée par `FR-AUTH-08` n'est pas révoquée par cette tentative                           |
+| V16d | Connexion avec le nouveau mot de passe, commencée après la réinitialisation ou le changement : la session s'ouvre comme une connexion ordinaire                                                                                                |
+| V16e | Les deux routes de connexion ; sur celle de l'interaction, aucune session n'est posée et l'interaction n'est pas finalisée                                                                                                                     |
+| V16f | Écriture de réussite : l'instruction exige `password_hash` égal au hash vérifié, en plus de `active` et de l'absence de verrouillage ; si elle ne modifie aucune ligne, ni session, ni challenge MFA, ni hash recalculé                        |
+| V16g | Réinitialisation puis, sans course, connexion avec l'ancien mot de passe : `401` ; connexion avec le nouveau : session ouverte. Les sessions révoquées par `FR-AUTH-07` restent révoquées                                                      |
+
+### Ce que la décision ne ferme pas
+
+| Limite                                                                                                                                                                        | Nature                                                                                                                                                                                    |
+| :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deux connexions réussies simultanées, quand la première recalcule le hash (A25) : la seconde peut voir `password_hash` déjà changé et recevoir `401` avec le bon mot de passe | Coût de la condition retenue, qui compare le hash stocké et non le mot de passe. Un nouvel essai, après la première connexion, réussit. Non mesuré : le service de connexion n'existe pas |
+| Un challenge MFA créé avant la réinitialisation ou le changement reste utilisable pendant sa durée de vie (300 s)                                                             | Hors de cet amendement, comme le challenge créé avant un verrouillage (A26). Le mot de passe avait été vérifié, et l'écriture de réussite avait déjà eu lieu                              |
+| Une tentative d'échec encore en cours de vérification peut incrémenter le compteur après que `FR-AUTH-07` l'a remis à zéro                                                    | Course voisine, sur l'écriture d'échec, que A27 ne traite pas                                                                                                                             |
+| `FR-AUTH-08` exige le mot de passe courant : une connexion concurrente avec ce mot de passe, commencée avant le changement, est refusée par A27 si elle s'achève après        | Voulu                                                                                                                                                                                     |
+| Ce que l'écriture de A26 ne fermait déjà pas (durée des écritures, alerte email du verrouillage)                                                                              | Inchangé ; A26 n'est pas rouvert                                                                                                                                                          |
+
+### Vérifications
+
+Non réexécuté dans cette révision : le service de connexion n'existe pas. Le constat et la
+condition `password_hash` égal au hash vérifié avaient été reproduits sur PostgreSQL avec
+l'instruction de réussite de A26, et consignés alors comme hors de A26. Cette révision écrit la
+décision ; elle ne refait pas cette reproduction.
+
+## Points documentaires encore ouverts sur la PR #5
+
+Ces trois points étaient relevés dans la description de la PR. Aucun n'élargit le produit.
+
+### Nom de l'événement de réutilisation d'un refresh token
+
+Le blueprint nomme `refresh_token.reuse_detected`. La spécification nomme
+`oidc.refresh_reuse_detected` (`SEC-10`, catalogue 4.4). Les documents de cette PR suivent la
+spécification : ADR-0001 (I6), la checklist (O8) et le modèle de menaces (E-04). Aucun d'eux
+n'écrit l'autre nom. Rien n'est à clarifier dans ces documents.
+
+### `SEC-08` et les clients natifs ou CLI
+
+`SEC-08` exige le schéma `https://` en production pour `redirect_uri` et
+`post_logout_redirect_uri` (`http://localhost` et `http://127.0.0.1` seulement hors production).
+Le glossaire décrit un client public comme une « SPA pure, application mobile native, CLI ».
+`FR-P3-04` place le Device Authorization Grant (CLI/TV) en Phase 3. L'écart est réel : un client
+natif qui s'appuie sur un schéma d'URI privé, ou un CLI qui s'appuie sur une boucle locale en
+`http` hors des deux hôtes déjà nommés, ne peut pas s'enregistrer sous `SEC-08` tel qu'il est
+écrit. Cette révision ne tranche pas. Trancher changerait les URI acceptées.
+
+Texte proposé, si le propriétaire décide de garder `SEC-08` inchangé et de borner le glossaire :
+
+> **Client public (`public`)** | Application ne pouvant pas garder de secret (SPA pure). Ne dispose d'aucun `client_secret` (`client_secret_hash = NULL`) et s'authentifie exclusivement par PKCE `S256` et correspondance exacte `redirect_uri`. Les applications natives et les CLI ne sont pas des clients de la Phase 1 ; le Device Authorization Grant est `FR-P3-04`.
+
+Texte proposé, si le propriétaire décide d'autoriser en Phase 1 des URI de clients natifs, sans
+joker :
+
+> Schéma `https://` obligatoire en production (`http://localhost` et `http://127.0.0.1` autorisés uniquement hors production). Pour un client `public` seulement, une `redirect_uri` peut aussi être une URI à schéma privé enregistrée exactement, ou `http://127.0.0.1` avec un port quelconque, comparée exactement ; aucun joker.
+
+La décision appartient à Régis KIKI. Jusqu'alors, `SEC-08` reste la règle.
+
+### Confiance dans les en-têtes `X-Forwarded-*` (S-10)
+
+Le modèle de menaces le dit déjà : S-10 ne repose sur aucune exigence écrite ; la confiance
+accordée aux en-têtes `X-Forwarded-*` est à ajouter à la spécification. La spécification 1.4.0
+décrit `TRUST_PROXY`, le routage qui préserve `X-Forwarded-*`, et `sessions.ip_address` comme
+« IP client normalisée depuis `X-Forwarded-For` de confiance », sans dire qui est de confiance ni
+qu'un en-tête fourni par le client est ignoré. `DEC-02` fixe l'origine unique via reverse proxy ;
+elle ne rédige pas cette exigence. Aucune décision déjà prise n'ajoute le texte manquant. Cette
+révision n'écrit donc pas d'exigence nouvelle dans la spécification.
+
+Texte proposé, à ajouter en `SEC-16` si le propriétaire le retient :
+
+> **SEC-16** | **En-têtes de transfert** | `apps/idp-api` et `apps/web` n'acceptent `X-Forwarded-For`, `X-Forwarded-Proto` et `X-Forwarded-Host` que d'une requête arrivée par le reverse proxy de confiance. Un `X-Forwarded-*` fourni par le client est ignoré. L'adresse IP de la limitation de débit (`SEC-12`), de l'audit et de `sessions.ip_address` est celle que ce proxy a écrite. `AUTHBASE_PUBLIC_ORIGIN` reste fixé par configuration.
+
+La checklist M7 et L2, et l'hypothèse H5, restent les points de revue et de déploiement tant que
+cette exigence n'est pas dans la spécification.
