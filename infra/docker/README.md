@@ -8,6 +8,7 @@ pnpm dev:infra        # start everything and wait until all healthchecks pass
 pnpm dev:infra:logs   # follow logs
 pnpm dev:infra:down   # stop, keep data
 pnpm dev:infra:reset  # stop and delete volumes (database, Caddy CA)
+pnpm dev:infra:peer   # print the TCP peer apps/idp-api must trust (SEC-16)
 pnpm test:caddy       # Caddyfile, Compose and SEC-16 proxy invariants
 ```
 
@@ -57,21 +58,37 @@ on Linux. To point Caddy at other upstreams, set `IDP_API_UPSTREAM` and `WEB_UPS
 
 `apps/idp-api` (and later `apps/web`) honor `X-Forwarded-*` only when the direct TCP peer belongs
 to `TRUSTED_PROXY_PEERS`. `TRUST_PROXY=true` without that list must fail closed. Local values for
-the host processes live in [`idp-api.env.example`](./idp-api.env.example):
+the host processes live in [`idp-api.env.example`](./idp-api.env.example).
+
+The address to trust is the TCP peer that the **host** process observes when Caddy connects to
+`:4000`. That value is platform-dependent:
+
+| Runtime             | Peer observed by `apps/idp-api` on the host                             |
+| :------------------ | :---------------------------------------------------------------------- |
+| Linux Docker Engine | Usually the Caddy container IP on the Compose network                   |
+| Docker Desktop      | A host-side Desktop address, not the container IP inside the Desktop VM |
+
+Do not copy a Compose subnet, the Compose gateway, or `127.0.0.1` into the list. The gateway is
+owned by the host, and loopback is how a local client reaches the app directly.
+
+Discover the peer after the stack is up and nothing else is bound to `:4000`:
+
+```sh
+pnpm dev:infra
+pnpm dev:infra:peer
+# in another terminal:
+curl -sS http://127.0.0.1:8080/healthz
+```
+
+`pnpm dev:infra:peer` prints the observed address. Set:
 
 ```sh
 TRUST_PROXY=true
-TRUSTED_PROXY_PEERS=172.28.80.10,172.28.80.1
+TRUSTED_PROXY_PEERS=<printed-address>
 ```
 
-| Address        | Role                                                                                         |
-| :------------- | :------------------------------------------------------------------------------------------- |
-| `172.28.80.10` | Pinned Caddy container on the Compose `proxy` network (`172.28.80.0/24`)                     |
-| `172.28.80.1`  | Compose gateway; Docker Desktop may present this address after NAT when Caddy joins the host |
-
-Do not list `127.0.0.1` for this Compose topology: a direct client on loopback must stay
-untrusted, otherwise a spoofed `X-Forwarded-For` would be accepted. Production peers are the TCP
-addresses of the deployed reverse proxy, never these Docker development values.
+Re-run the discovery after recreating the Compose network. Production peers are the TCP addresses
+of the deployed reverse proxy, never a Docker development value.
 
 ## HTTPS origin `https://auth.authbase.local`
 

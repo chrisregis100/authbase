@@ -11,10 +11,8 @@ const dockerDir = dirname(fileURLToPath(new URL('../Caddyfile', import.meta.url)
 const caddyfilePath = join(dockerDir, 'Caddyfile');
 const composePath = join(dockerDir, 'docker-compose.yml');
 const envExamplePath = join(dockerDir, 'idp-api.env.example');
-
-const PINNED_CADDY_IP = '172.28.80.10';
-const COMPOSE_GATEWAY_IP = '172.28.80.1';
-const LOCAL_TRUSTED_PEERS = `${PINNED_CADDY_IP},${COMPOSE_GATEWAY_IP}`;
+const readmePath = join(dockerDir, 'README.md');
+const observePeerPath = join(dockerDir, 'observe-caddy-peer.mjs');
 
 const requireCaddy = process.env.CI === 'true' || process.env.AUTHBASE_REQUIRE_CADDY === '1';
 
@@ -111,18 +109,74 @@ describe('Caddy single-origin config (SEC-16)', () => {
     assert.match(caddyfile, /SEC-16/);
   });
 
-  it('pins the Caddy Compose peer used by TRUSTED_PROXY_PEERS', async () => {
+  it('wires TRUSTED_PROXY_PEERS from the observed host peer, not a pinned subnet', async () => {
     const compose = await readText(composePath);
     const envExample = await readText(envExamplePath);
+    const readme = await readText(readmePath);
+    const observePeer = await readText(observePeerPath);
 
-    assert.match(compose, /ipv4_address: 172\.28\.80\.10/);
-    assert.match(compose, /subnet: 172\.28\.80\.0\/24/);
-    assert.match(compose, /gateway: 172\.28\.80\.1/);
+    assert.doesNotMatch(compose, /ipv4_address:/);
+    assert.doesNotMatch(compose, /subnet:/);
     assert.match(compose, /127\.0\.0\.1:443:443/);
     assert.match(compose, /127\.0\.0\.1:8080:8080/);
     assert.match(envExample, /^TRUST_PROXY=true$/m);
-    assert.match(envExample, new RegExp(`^TRUSTED_PROXY_PEERS=${LOCAL_TRUSTED_PEERS}$`, 'm'));
-    assert.doesNotMatch(envExample, /^TRUSTED_PROXY_PEERS=.*127\.0\.0\.1/m);
+    assert.match(envExample, /^TRUSTED_PROXY_PEERS=$/m);
+    assert.doesNotMatch(envExample, /^TRUSTED_PROXY_PEERS=.+$/m);
+    assert.match(readme, /Docker Desktop/);
+    assert.match(readme, /pnpm dev:infra:peer/);
+    assert.match(readme, /Compose gateway/);
+    assert.match(observePeer, /remoteAddress/);
+  });
+
+  it('prints the TCP peer that a host process observes', async () => {
+    const child = spawn(process.execPath, [observePeerPath], {
+      env: { ...process.env, AUTHBASE_PEER_OBSERVE_PORT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let stderr = '';
+        const timer = setTimeout(
+          () => reject(new Error(`observer did not start: ${stderr}`)),
+          3000,
+        );
+        child.stderr?.on('data', (chunk) => {
+          stderr += String(chunk);
+          const match = stderr.match(/listening on 0\.0\.0\.0:(\d+)/);
+          if (!match) return;
+          clearTimeout(timer);
+          resolve(Number(match[1]));
+        });
+        child.on('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`observer exited before listening: ${code} ${stderr}`));
+        });
+      });
+
+      const body = await new Promise((resolve, reject) => {
+        const req = httpRequest(
+          { hostname: '127.0.0.1', port, path: '/healthz', method: 'GET' },
+          (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8').trim()));
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+
+      assert.equal(body, '127.0.0.1');
+    } finally {
+      if (child.exitCode === null) {
+        child.kill('SIGTERM');
+        await Promise.race([
+          new Promise((resolve) => child.once('exit', resolve)),
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      }
+    }
   });
 });
 

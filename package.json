@@ -25,7 +25,8 @@
     "dev:infra": "docker compose -f infra/docker/docker-compose.yml up -d --wait",
     "dev:infra:down": "docker compose -f infra/docker/docker-compose.yml down",
     "dev:infra:reset": "docker compose -f infra/docker/docker-compose.yml down --volumes",
-    "dev:infra:logs": "docker compose -f infra/docker/docker-compose.yml logs -f"
+    "dev:infra:logs": "docker compose -f infra/docker/docker-compose.yml logs -f",
+    "dev:infra:peer": "node infra/docker/observe-caddy-peer.mjs"
   },
   "devDependencies": {
     "@authbase/config": "workspace:*",
