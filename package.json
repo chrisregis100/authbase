@@ -1,0 +1,29 @@
+{
+  "name": "authbase",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AuthBase SSO - centralized OAuth 2.0 / OpenID Connect identity provider",
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev:infra": "docker compose -f infra/docker/docker-compose.yml up -d --wait",
+    "dev:infra:down": "docker compose -f infra/docker/docker-compose.yml down",
+    "dev:infra:reset": "docker compose -f infra/docker/docker-compose.yml down --volumes",
+    "dev:infra:logs": "docker compose -f infra/docker/docker-compose.yml logs -f"
+  },
+  "devDependencies": {
+    "@authbase/config": "workspace:*",
+    "prettier": "catalog:",
+    "turbo": "^2.11.17"
+  }
+}

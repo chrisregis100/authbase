@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+.next/
+out/
+*.tsbuildinfo
+
+# Caches
+.turbo/
+.eslintcache
+.vercel/
+
+# Test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Environment files: never commit real values, only *.example templates
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Logs
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+
+# Next.js generated types
+next-env.d.ts
+
+# Local certificates and private keys
+*.pem
+*.key
+*.crt
