@@ -1,0 +1,7 @@
+{
+  "extends": "@authbase/config/tsconfig/node-library.build.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "types": []
+  }
+}

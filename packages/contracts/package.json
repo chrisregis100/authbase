@@ -1,0 +1,57 @@
+{
+  "name": "@authbase/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AuthBase SSO API contracts: Zod schemas, inferred types, error codes, audit catalogue and OpenAPI document",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./openapi": {
+      "types": "./dist/openapi/index.d.ts",
+      "default": "./dist/openapi/index.js"
+    },
+    "./openapi.json": "./openapi.json"
+  },
+  "files": [
+    "dist",
+    "openapi.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "openapi": "pnpm run build && node scripts/generate-openapi.js",
+    "openapi:check": "pnpm run build && node scripts/generate-openapi.js --check"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@hono/zod-openapi": "^1.7.0",
+    "hono": "^5.0.5"
+  },
+  "peerDependenciesMeta": {
+    "@hono/zod-openapi": {
+      "optional": true
+    },
+    "hono": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@authbase/config": "workspace:*",
+    "@hono/zod-openapi": "^1.7.0",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "hono": "^5.0.5",
+    "prettier": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
