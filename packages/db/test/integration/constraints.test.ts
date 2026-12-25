@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +12,7 @@ import {
   USER_ROLES,
   USER_STATUSES,
   VERIFICATION_TOKEN_TYPES,
+  newId,
   oauthClients,
   signingKeys,
   users,
@@ -275,6 +276,18 @@ describe('oauth_clients', () => {
       );
     },
   );
+
+  it('refuses allowed scopes that lack openid but hold a NULL element', async () => {
+    await expectViolation(
+      db.execute(sql`
+        INSERT INTO oauth_clients (id, client_id, name, client_type, redirect_uris, allowed_scopes)
+        VALUES (${newId()}, 'ab_cli_null_scope', 'Null scope', 'public',
+          ARRAY['https://rp.example.test/callback'], ARRAY[NULL, 'profile'])
+      `),
+      'check',
+      'oauth_clients_allowed_scopes_check',
+    );
+  });
 
   it('accepts every grant type of the enumeration', async () => {
     await expect(insertClient(db, { grantTypes: [...OAUTH_GRANT_TYPES] })).resolves.toMatchObject({

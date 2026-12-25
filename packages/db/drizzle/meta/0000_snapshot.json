@@ -1,5 +1,5 @@
 {
-  "id": "d7637536-cef8-4ec4-ba0a-28823a8bf811",
+  "id": "f3c5ce13-6e66-4ef2-ad24-6606e9ad8480",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -617,7 +617,7 @@
         },
         "oauth_clients_allowed_scopes_check": {
           "name": "oauth_clients_allowed_scopes_check",
-          "value": "'openid' = ANY(\"oauth_clients\".\"allowed_scopes\")"
+          "value": "\"oauth_clients\".\"allowed_scopes\" @> ARRAY['openid']"
         },
         "oauth_clients_grant_types_check": {
           "name": "oauth_clients_grant_types_check",

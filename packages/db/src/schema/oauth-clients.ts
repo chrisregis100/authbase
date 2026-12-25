@@ -57,7 +57,9 @@ export const oauthClients = pgTable(
       sql`(${table.clientType} = 'confidential' AND ${table.clientSecretHash} IS NOT NULL) OR (${table.clientType} = 'public' AND ${table.clientSecretHash} IS NULL)`,
     ),
     check('oauth_clients_redirect_uris_check', sql`cardinality(${table.redirectUris}) >= 1`),
-    check('oauth_clients_allowed_scopes_check', sql`'openid' = ANY(${table.allowedScopes})`),
+    // 5.2 writes `'openid' = ANY(allowed_scopes)`, which evaluates to NULL, and so
+    // passes, for an array such as `{NULL,profile}`. `@>` never evaluates to NULL.
+    check('oauth_clients_allowed_scopes_check', sql`${table.allowedScopes} @> ARRAY['openid']`),
     // Not written as a CHECK in 5.2, which only lists the allowed values:
     // added under the 5.1 rule that every enumeration carries an explicit CHECK.
     check('oauth_clients_grant_types_check', containsOnly(table.grantTypes, OAUTH_GRANT_TYPES)),

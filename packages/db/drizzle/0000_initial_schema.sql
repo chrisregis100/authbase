@@ -72,7 +72,7 @@ CREATE TABLE "oauth_clients" (
 	CONSTRAINT "oauth_clients_client_type_check" CHECK ("oauth_clients"."client_type" IN ('confidential', 'public')),
 	CONSTRAINT "oauth_clients_secret_matches_type_check" CHECK (("oauth_clients"."client_type" = 'confidential' AND "oauth_clients"."client_secret_hash" IS NOT NULL) OR ("oauth_clients"."client_type" = 'public' AND "oauth_clients"."client_secret_hash" IS NULL)),
 	CONSTRAINT "oauth_clients_redirect_uris_check" CHECK (cardinality("oauth_clients"."redirect_uris") >= 1),
-	CONSTRAINT "oauth_clients_allowed_scopes_check" CHECK ('openid' = ANY("oauth_clients"."allowed_scopes")),
+	CONSTRAINT "oauth_clients_allowed_scopes_check" CHECK ("oauth_clients"."allowed_scopes" @> ARRAY['openid']),
 	CONSTRAINT "oauth_clients_grant_types_check" CHECK ("oauth_clients"."grant_types" <@ ARRAY['authorization_code', 'refresh_token']),
 	CONSTRAINT "oauth_clients_require_pkce_check" CHECK ("oauth_clients"."require_pkce" = true),
 	CONSTRAINT "oauth_clients_require_consent_check" CHECK ("oauth_clients"."is_first_party" = true OR "oauth_clients"."require_consent" = true),
