@@ -101,17 +101,17 @@ differs from what the schemas generate, so a schema change must come with the re
 
 ## Transverse contracts
 
-| Subject      | Exports                                                                                                                                                                                                                                                             |
-| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                                                                                                                                                |
-| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                                                                                                                                                |
-| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `redactSecrets`, `looksLikeSecret`, `AUDIT_REDACTED`, `AUDIT_TRUNCATED`, `AUTHORIZE_ERRORS`, `AUTHORIZE_DENIED_ERRORS`, `AUTHORIZE_ERROR_OTHER` |
-| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                                                                                                                                                |
-| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                                                                                                                                                 |
-| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                                                                                                                                                   |
-| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `compromisedPasswordKey`, `passwordLength`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                                                                                              |
-| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                                                                                                                                                    |
-| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                                                                                                                                                        |
+| Subject      | Exports                                                                                                                                                                                                                                                                                             |
+| :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Errors       | `ApiErrorSchema`, `API_ERROR_STATUS`, `API_ERROR_DETAILS_SCHEMAS`, `validationErrorCode`, `toValidationErrorDetails`                                                                                                                                                                                |
+| Pagination   | `PaginationQuerySchema`, `PageInfoSchema`, `paginatedResponseSchema`, `encodeCursor`, `decodeCursor`                                                                                                                                                                                                |
+| Audit        | `AUDIT_EVENT_METADATA_SCHEMAS`, `parseAuditMetadata`, `StorableAuditMetadata<Event>`, `AuditEventMetadata<Event>`, `AUDIT_METADATA_FORBIDDEN_KEYS`, `redactSecrets`, `looksLikeSecret`, `AUDIT_REDACTED`, `AUDIT_TRUNCATED`, `AUTHORIZE_ERRORS`, `AUTHORIZE_DENIED_ERRORS`, `AUTHORIZE_ERROR_OTHER` |
+| Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                                                                                                                                                                                |
+| Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                                                                                                                                                                                 |
+| Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                                                                                                                                                                                   |
+| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `compromisedPasswordKey`, `passwordLength`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                                                                                                                              |
+| Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                                                                                                                                                                                    |
+| HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                                                                                                                                                                                        |
 
 ### Rules a server must apply on top of the schemas
 
@@ -160,8 +160,27 @@ Two rules answer with their own error code, so the request schemas deliberately 
 ### Audit metadata
 
 `parseAuditMetadata(eventType, metadata)` must be called before every insert into `audit_logs`,
-and the object it **returns** is the one to store, never its argument. Three barriers keep secrets
-out of `metadata`:
+and the object it **returns** is the one to store, never its argument. The compiler enforces it
+when the function that inserts asks for the type of that object, `StorableAuditMetadata<Event>`,
+which no other function yields:
+
+```ts
+import type { AuditEventType, StorableAuditMetadata } from '@authbase/contracts';
+
+function writeAuditEvent<Event extends AuditEventType>(
+  eventType: Event,
+  metadata: NoInfer<StorableAuditMetadata<Event>>,
+): Promise<void>;
+
+const metadata = parseAuditMetadata('oidc.authorize_denied', { error, scopes });
+await writeAuditEvent('oidc.authorize_denied', metadata); // compiles
+await writeAuditEvent('oidc.authorize_denied', { error, scopes }); // does not
+await writeAuditEvent('oidc.authorize_granted', metadata); // does not: another event
+```
+
+`NoInfer` is what refuses the metadata of another event: without it TypeScript widens `Event`.
+The type is a mark for the compiler only, nothing is added to the object, and it guards against a
+slip, not against a cast. Three barriers keep secrets out of `metadata`:
 
 1. each event has a strict schema, so only the properties of the catalogue are accepted;
 2. a schema that declares a property named like a credential (`AUDIT_METADATA_FORBIDDEN_KEYS`)

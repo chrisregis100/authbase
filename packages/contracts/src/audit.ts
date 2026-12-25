@@ -636,6 +636,21 @@ export const AUDIT_EVENT_TYPES = Object.keys(AUDIT_EVENT_METADATA_SCHEMAS) as [
 ];
 export const AuditEventTypeSchema = z.enum(AUDIT_EVENT_TYPES);
 
+declare const storableAuditMetadata: unique symbol;
+
+/**
+ * `metadata` of an event once `parseAuditMetadata` has validated and redacted it. No other
+ * function yields this type: code that writes into `audit_logs` asks for it, so that passing the
+ * object that was validated, in place of the one that was returned, does not compile. The mark
+ * exists for the compiler only and is not a property of the object.
+ *
+ * The type also names the event the metadata was validated for. A function generic over the
+ * event declares its parameter `NoInfer<StorableAuditMetadata<Event>>`: without `NoInfer`,
+ * TypeScript widens `Event` until the metadata of another event is accepted.
+ */
+export type StorableAuditMetadata<Event extends AuditEventType = AuditEventType> =
+  AuditEventMetadata<Event> & { readonly [storableAuditMetadata]: Event };
+
 /**
  * Validates the `metadata` of an event and returns what must be written: the properties that carry
  * a text chosen outside AuthBase come back redacted and cut, so the argument itself must never be
@@ -645,8 +660,8 @@ export const AuditEventTypeSchema = z.enum(AUDIT_EVENT_TYPES);
 export function parseAuditMetadata<Event extends AuditEventType>(
   eventType: Event,
   value: unknown,
-): AuditEventMetadata<Event> {
-  return AUDIT_EVENT_METADATA_SCHEMAS[eventType].parse(value) as AuditEventMetadata<Event>;
+): StorableAuditMetadata<Event> {
+  return AUDIT_EVENT_METADATA_SCHEMAS[eventType].parse(value) as StorableAuditMetadata<Event>;
 }
 
 /**

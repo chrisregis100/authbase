@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
   AUTHORIZE_DENIED_ERRORS,
@@ -20,7 +20,12 @@ import {
   parseAuditMetadata,
   redactSecrets,
 } from '../src/index.js';
-import type { AuditEventMetadata, AuditEventType, AuthorizeDeniedError } from '../src/index.js';
+import type {
+  AuditEventMetadata,
+  AuditEventType,
+  AuthorizeDeniedError,
+  StorableAuditMetadata,
+} from '../src/index.js';
 import { USER_ID } from './fixtures.js';
 
 /** One valid `metadata` per event of the catalogue (specification, section 4.4). */
@@ -1286,6 +1291,60 @@ describe('error code of a refused authorization (specification, sections 3.1 and
       'registration_not_supported',
     ]) {
       expect(parseAuditMetadata('oidc.authorize_denied', { error: code })).toEqual({ error: code });
+    }
+  });
+});
+
+describe('metadata to store: the type of what parseAuditMetadata returns', () => {
+  /**
+   * Stands for the code that inserts into `audit_logs`. `NoInfer` keeps the event of the metadata
+   * out of the inference of `Event`, which would otherwise widen to accept it.
+   */
+  function store<Event extends AuditEventType>(
+    eventType: Event,
+    metadata: NoInfer<StorableAuditMetadata<Event>>,
+  ): { eventType: Event; metadata: AuditEventMetadata<Event> } {
+    return { eventType, metadata };
+  }
+
+  it('is accepted by the code that stores, and read as the metadata of the event', () => {
+    const argument = { error: 'invalid_scope', scopes: ['openid', ALPHANUMERIC_43] };
+    const returned = parseAuditMetadata('oidc.authorize_denied', argument);
+    expectTypeOf(returned).toEqualTypeOf<StorableAuditMetadata<'oidc.authorize_denied'>>();
+    expectTypeOf(returned).toExtend<AuditEventMetadata<'oidc.authorize_denied'>>();
+    expectTypeOf(returned).toExtend<StorableAuditMetadata>();
+    expectTypeOf(returned.error).toEqualTypeOf<AuthorizeDeniedError>();
+    expect(store('oidc.authorize_denied', returned).metadata).toEqual({
+      error: 'invalid_scope',
+      scopes: ['openid', AUDIT_REDACTED],
+    });
+  });
+
+  it('refuses the object that was validated in place of the one that was returned', () => {
+    const argument: AuditEventMetadata<'oidc.authorize_denied'> = {
+      error: 'invalid_scope',
+      scopes: ['openid', ALPHANUMERIC_43],
+    };
+    expectTypeOf(argument).not.toExtend<StorableAuditMetadata<'oidc.authorize_denied'>>();
+    expectTypeOf(argument).not.toExtend<StorableAuditMetadata>();
+    // @ts-expect-error The argument of parseAuditMetadata is not the object to store.
+    const stored = store('oidc.authorize_denied', argument);
+    expect(stored.metadata.scopes).toContain(ALPHANUMERIC_43);
+  });
+
+  it('refuses the metadata of another event, even of the same shape', () => {
+    const verified = parseAuditMetadata('auth.email_verified', {});
+    expectTypeOf(verified).not.toExtend<StorableAuditMetadata<'auth.password_reset_requested'>>();
+    // @ts-expect-error The metadata was validated for another event.
+    const stored = store('auth.password_reset_requested', verified);
+    expect(stored.metadata).toEqual({});
+  });
+
+  it('adds nothing to the object that is stored', () => {
+    for (const event of events) {
+      const returned = parseAuditMetadata(event, validMetadata[event]);
+      expect(Reflect.ownKeys(returned)).toEqual(Object.keys(validMetadata[event]));
+      expect(JSON.parse(JSON.stringify(returned))).toEqual(validMetadata[event]);
     }
   });
 });
