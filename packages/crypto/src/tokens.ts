@@ -28,6 +28,10 @@ export function hashOpaqueToken(token: string): string {
  * Compares two values without revealing where they differ. Both are hashed first so that
  * `timingSafeEqual` always receives buffers of the same length; values of different lengths
  * compare as `false` instead of throwing.
+ *
+ * Two empty values are equal: `constantTimeEqual('', '')` is `true`. A check that defaults a
+ * missing header, cookie or field to `''` on both sides would therefore pass with neither
+ * present. The caller must refuse an empty or missing value before comparing.
  */
 export function constantTimeEqual(a: string | Uint8Array, b: string | Uint8Array): boolean {
   const digestA = createHash('sha256').update(a).digest();
