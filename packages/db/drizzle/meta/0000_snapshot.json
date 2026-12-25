@@ -1,5 +1,5 @@
 {
-  "id": "c974239b-0a05-4c46-968d-e9baf6ad3ba4",
+  "id": "7323d79c-45ff-4b54-8d77-0c599ba51385",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1062,7 +1062,11 @@
         },
         "refresh_tokens_revoked_reason_check": {
           "name": "refresh_tokens_revoked_reason_check",
-          "value": "\"refresh_tokens\".\"revoked_reason\" IN ('logout', 'reuse_detected', 'user_consent_revoked', 'password_reset', 'admin_revoked', 'client_revoked')"
+          "value": "\"refresh_tokens\".\"revoked_reason\" IN ('logout', 'session_revoked', 'reuse_detected', 'code_reuse_detected', 'user_consent_revoked', 'password_reset', 'password_changed', 'admin_revoked', 'client_revoked')"
+        },
+        "refresh_tokens_revoked_at_revoked_reason_check": {
+          "name": "refresh_tokens_revoked_at_revoked_reason_check",
+          "value": "(\"refresh_tokens\".\"revoked_at\" IS NULL) = (\"refresh_tokens\".\"revoked_reason\" IS NULL)"
         }
       },
       "isRLSEnabled": false

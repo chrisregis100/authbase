@@ -212,6 +212,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL',
     ],
     checks: [
+      'refresh_tokens_revoked_at_revoked_reason_check',
       // Beyond the literal text of 5.2: see the note in src/schema/refresh-tokens.ts.
       'refresh_tokens_revoked_reason_check',
       'refresh_tokens_token_hash_check',

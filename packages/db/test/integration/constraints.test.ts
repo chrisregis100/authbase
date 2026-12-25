@@ -14,6 +14,7 @@ import {
   VERIFICATION_TOKEN_TYPES,
   newId,
   oauthClients,
+  refreshTokens,
   signingKeys,
   users,
 } from '../../src/index.js';
@@ -379,10 +380,73 @@ describe('refresh_tokens', () => {
     ).resolves.toMatchObject({ revokedReason: reason });
   });
 
-  it('accepts a token without revocation reason', async () => {
+  it('knows the nine revocation reasons of the security review', () => {
+    expect(REFRESH_TOKEN_REVOKED_REASONS).toEqual([
+      'logout',
+      'session_revoked',
+      'reuse_detected',
+      'code_reuse_detected',
+      'user_consent_revoked',
+      'password_reset',
+      'password_changed',
+      'admin_revoked',
+      'client_revoked',
+    ]);
+  });
+
+  it('accepts a live token, which has neither revocation date nor reason', async () => {
     await expect(insertRefreshToken(db, await insertTokenParents())).resolves.toMatchObject({
+      revokedAt: null,
       revokedReason: null,
     });
+  });
+
+  // The enumeration alone lets this row through: `NULL IN (...)` is NULL, not false.
+  it('refuses a revoked token without reason', async () => {
+    await expectViolation(
+      insertRefreshToken(db, await insertTokenParents(), {
+        revokedAt: new Date(),
+        revokedReason: null,
+      }),
+      'check',
+      'refresh_tokens_revoked_at_revoked_reason_check',
+    );
+  });
+
+  it('refuses a reason on a token that is not revoked', async () => {
+    await expectViolation(
+      insertRefreshToken(db, await insertTokenParents(), {
+        revokedAt: null,
+        revokedReason: 'logout',
+      }),
+      'check',
+      'refresh_tokens_revoked_at_revoked_reason_check',
+    );
+  });
+
+  it('refuses to revoke a stored token without saying why, and to clear either half afterwards', async () => {
+    const token = await insertRefreshToken(db, await insertTokenParents());
+    const stored = eq(refreshTokens.id, token.id);
+
+    await expectViolation(
+      db.update(refreshTokens).set({ revokedAt: new Date() }).where(stored),
+      'check',
+      'refresh_tokens_revoked_at_revoked_reason_check',
+    );
+    await db
+      .update(refreshTokens)
+      .set({ revokedAt: new Date(), revokedReason: 'reuse_detected' })
+      .where(stored);
+    await expectViolation(
+      db.update(refreshTokens).set({ revokedReason: null }).where(stored),
+      'check',
+      'refresh_tokens_revoked_at_revoked_reason_check',
+    );
+    await expectViolation(
+      db.update(refreshTokens).set({ revokedAt: null }).where(stored),
+      'check',
+      'refresh_tokens_revoked_at_revoked_reason_check',
+    );
   });
 
   it('refuses a revocation reason outside the enumeration', async () => {

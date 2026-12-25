@@ -125,7 +125,8 @@ CREATE TABLE "refresh_tokens" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "refresh_tokens_token_hash_unique" UNIQUE("token_hash"),
 	CONSTRAINT "refresh_tokens_token_hash_check" CHECK ("refresh_tokens"."token_hash" ~ '^[0-9a-f]{64}$'),
-	CONSTRAINT "refresh_tokens_revoked_reason_check" CHECK ("refresh_tokens"."revoked_reason" IN ('logout', 'reuse_detected', 'user_consent_revoked', 'password_reset', 'admin_revoked', 'client_revoked'))
+	CONSTRAINT "refresh_tokens_revoked_reason_check" CHECK ("refresh_tokens"."revoked_reason" IN ('logout', 'session_revoked', 'reuse_detected', 'code_reuse_detected', 'user_consent_revoked', 'password_reset', 'password_changed', 'admin_revoked', 'client_revoked')),
+	CONSTRAINT "refresh_tokens_revoked_at_revoked_reason_check" CHECK (("refresh_tokens"."revoked_at" IS NULL) = ("refresh_tokens"."revoked_reason" IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "consents" (
