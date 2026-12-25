@@ -8,7 +8,7 @@ pnpm dev:infra        # start everything and wait until all healthchecks pass
 pnpm dev:infra:logs   # follow logs
 pnpm dev:infra:down   # stop, keep data
 pnpm dev:infra:reset  # stop and delete volumes (database, Caddy CA)
-pnpm dev:infra:peer   # print the TCP peer apps/idp-api must trust (SEC-16)
+pnpm dev:infra:peer   # print the TCP peer apps/idp-api must trust, then exit (SEC-16)
 pnpm test:caddy       # Caddyfile, Compose and SEC-16 proxy invariants
 ```
 
@@ -80,7 +80,7 @@ pnpm dev:infra:peer
 curl -sS http://127.0.0.1:8080/healthz
 ```
 
-`pnpm dev:infra:peer` prints the observed address. Set:
+`pnpm dev:infra:peer` prints the observed address, then exits so `apps/idp-api` can bind `:4000`. Set:
 
 ```sh
 TRUST_PROXY=true

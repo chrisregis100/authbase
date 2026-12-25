@@ -126,9 +126,10 @@ describe('Caddy single-origin config (SEC-16)', () => {
     assert.match(readme, /pnpm dev:infra:peer/);
     assert.match(readme, /Compose gateway/);
     assert.match(observePeer, /remoteAddress/);
+    assert.match(observePeer, /server\.close/);
   });
 
-  it('prints the TCP peer that a host process observes', async () => {
+  it('prints the TCP peer that a host process observes, then releases the port', async () => {
     const child = spawn(process.execPath, [observePeerPath], {
       env: { ...process.env, AUTHBASE_PEER_OBSERVE_PORT: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -168,6 +169,24 @@ describe('Caddy single-origin config (SEC-16)', () => {
       });
 
       assert.equal(body, '127.0.0.1');
+
+      const exitCode = await Promise.race([
+        new Promise((resolve) => child.once('exit', resolve)),
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error('observer stayed bound after printing the peer')),
+            3000,
+          ),
+        ),
+      ]);
+      assert.equal(exitCode, 0);
+
+      const rebound = createServer();
+      await new Promise((resolve, reject) => {
+        rebound.listen(port, '127.0.0.1', resolve);
+        rebound.on('error', reject);
+      });
+      await closeServer(rebound);
     } finally {
       if (child.exitCode === null) {
         child.kill('SIGTERM');
