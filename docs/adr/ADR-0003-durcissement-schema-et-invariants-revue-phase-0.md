@@ -1,13 +1,13 @@
 # ADR-0003 — Durcissement du schéma et des invariants après la revue de la Phase 0
 
-| Champ         | Valeur                                                                                                                           |
-| :------------ | :------------------------------------------------------------------------------------------------------------------------------- |
-| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée |
-| Date          | 25 décembre 2026                                                                                                                 |
-| Auteur        | Architecte & Sécurité OIDC                                                                                                       |
-| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                     |
-| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0                          |
-| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`)                     |
+| Champ         | Valeur                                                                                                                                                                                                                                               |
+| :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Statut        | Accepté par l'Architecte & Sécurité OIDC (spécification, section 10.2) ; aucune décision figée `DEC-01` à `DEC-04` n'est touchée                                                                                                                     |
+| Date          | 25 décembre 2026                                                                                                                                                                                                                                     |
+| Auteur        | Architecte & Sécurité OIDC                                                                                                                                                                                                                           |
+| Concerne      | `packages/db`, `packages/crypto`, `packages/contracts`, puis `apps/idp-api` en Phases 1 et 2                                                                                                                                                         |
+| Spécification | Amendements A1 à A12, à appliquer à la version 1.1.0 ; révision `MINOR` (ajout d'exigences), soit 1.2.0. Amendements A23 et A24 ([révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk)), à appliquer à la version 1.2.0 |
+| Origine       | Revue de sécurité de `@authbase/crypto` (PR #2, tête `008c1c0`) et de `@authbase/db` (PR #3, tête `e5df330`) ; relecture de la PR #3 à `7bd7f04` pour la révision                                                                                    |
 
 ## Contexte
 
@@ -63,16 +63,16 @@ Règle appliquée pour « maintenant » : ce qui modifie des colonnes ou des con
 qu'il faudrait valider plus tard contre des données déjà écrites. La migration `0000` n'est
 appliquée nulle part.
 
-| #   | Point                                              | Décision                                                                                                                                                                                                                                       | Quand                                                   | Amendement |
-| :-- | :------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------ | :--------- |
-| 1   | `CHECK` sur `public_jwk`                           | Contrainte en liste blanche de membres, liée au `kid` et à l'algorithme de la ligne. Type de colonne fermé, structurellement compatible avec le JWK public de `@authbase/crypto`, sans dépendance entre les deux packages.                     | Maintenant                                              | A7         |
-| 2   | Éléments `NULL` dans les `text[]`                  | `CHECK (array_position(col, NULL) IS NULL)` sur `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes`, `grant_types`, `consents.scopes`.                                                                                              | Maintenant                                              | A5         |
-| 3   | `audit_logs` en ajout seul                         | Aucune clé étrangère ne part de `audit_logs`. `client_id` devient `text` et porte le `client_id` public. Un déclencheur `BEFORE UPDATE OR DELETE` lève une erreur ; en production, le rôle applicatif n'a que `INSERT, SELECT` sur la table.   | Maintenant, puis Phase 1 pour le déclencheur et le rôle | A8         |
-| 4   | Liste `revoked_reason`                             | `CHECK` confirmé, liste complétée par `session_revoked`, `password_changed`, `code_reuse_detected` ; contrainte de cohérence avec `revoked_at`. `account_closed` (`FR-ACCT-05`) s'ajoutera avec la fonctionnalité, par une migration additive. | Maintenant                                              | A6         |
-| 5   | Invariants écrits en prose                         | Partagé : voir le tableau suivant.                                                                                                                                                                                                             | Selon la ligne                                          | A4, A5, A7 |
-| 6   | Trois écarts de la PR #3 à la section 5.2          | Confirmés tous les trois : `allowed_scopes @> ARRAY['openid']` à la place de `'openid' = ANY(allowed_scopes)` ; `CHECK` sur `grant_types` (sans lui, un flux déprécié peut être inscrit en base, menace E-11) ; `CHECK` sur `revoked_reason`.  | Maintenant                                              | A5, A6     |
-| 7   | Précision des horodatages                          | `timestamptz(3)` sur toutes les colonnes d'horodatage. Changer la précision plus tard réécrirait toutes les tables.                                                                                                                            | Maintenant                                              | A3         |
-| 8   | Lien entre l'enveloppe et `encryption_key_version` | Inclus dans le `CHECK` de `private_key_encrypted`.                                                                                                                                                                                             | Maintenant                                              | A7         |
+| #   | Point                                              | Décision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Quand                                                   | Amendement                             |
+| :-- | :------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------ | :------------------------------------- |
+| 1   | `CHECK` sur `public_jwk`                           | La ligne est comparée au JWK public reconstruit à partir de ses propres colonnes : membres exacts de la famille de l'algorithme, tous des chaînes, constantes fixées, `kid` et algorithme de la ligne, format de `n`, `x` et `y`. La liste blanche de membres de A7, appliquée dans la 1.2.0, est remplacée : voir la [révision du 25 décembre 2026](#révision-du-25-décembre-2026--forme-de-public_jwk). Type de colonne fermé, structurellement compatible avec le JWK public de `@authbase/crypto`, sans dépendance entre les deux packages. | Maintenant                                              | A7, remplacé par A23 pour `public_jwk` |
+| 2   | Éléments `NULL` dans les `text[]`                  | `CHECK (array_position(col, NULL) IS NULL)` sur `redirect_uris`, `post_logout_redirect_uris`, `allowed_scopes`, `grant_types`, `consents.scopes`.                                                                                                                                                                                                                                                                                                                                                                                               | Maintenant                                              | A5                                     |
+| 3   | `audit_logs` en ajout seul                         | Aucune clé étrangère ne part de `audit_logs`. `client_id` devient `text` et porte le `client_id` public. Un déclencheur `BEFORE UPDATE OR DELETE` lève une erreur ; en production, le rôle applicatif n'a que `INSERT, SELECT` sur la table.                                                                                                                                                                                                                                                                                                    | Maintenant, puis Phase 1 pour le déclencheur et le rôle | A8                                     |
+| 4   | Liste `revoked_reason`                             | `CHECK` confirmé, liste complétée par `session_revoked`, `password_changed`, `code_reuse_detected` ; contrainte de cohérence avec `revoked_at`. `account_closed` (`FR-ACCT-05`) s'ajoutera avec la fonctionnalité, par une migration additive.                                                                                                                                                                                                                                                                                                  | Maintenant                                              | A6                                     |
+| 5   | Invariants écrits en prose                         | Partagé : voir le tableau suivant.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Selon la ligne                                          | A4, A5, A7                             |
+| 6   | Trois écarts de la PR #3 à la section 5.2          | Confirmés tous les trois : `allowed_scopes @> ARRAY['openid']` à la place de `'openid' = ANY(allowed_scopes)` ; `CHECK` sur `grant_types` (sans lui, un flux déprécié peut être inscrit en base, menace E-11) ; `CHECK` sur `revoked_reason`.                                                                                                                                                                                                                                                                                                   | Maintenant                                              | A5, A6                                 |
+| 7   | Précision des horodatages                          | `timestamptz(3)` sur toutes les colonnes d'horodatage. Changer la précision plus tard réécrirait toutes les tables.                                                                                                                                                                                                                                                                                                                                                                                                                             | Maintenant                                              | A3                                     |
+| 8   | Lien entre l'enveloppe et `encryption_key_version` | Inclus dans le `CHECK` de `private_key_encrypted`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Maintenant                                              | A7                                     |
 
 Détail du point 5 :
 
@@ -180,6 +180,10 @@ Remplacer la description des deux colonnes par :
 `IS NOT DISTINCT FROM` est nécessaire : avec `=`, un membre absent donne `NULL` et la contrainte
 passe.
 
+**Remplacé par A23 pour `public_jwk`.** Le texte ci-dessus est celui qui a été appliqué dans la
+version 1.2.0 ; il reste ici pour que le journal des révisions puisse citer ce qui change. La
+contrainte de `private_key_encrypted` n'est pas modifiée.
+
 ### A8 — Section 5.2, table 9 `audit_logs`
 
 Remplacer les quatre lignes d'identifiants par :
@@ -268,3 +272,184 @@ Ajouter :
 - Ce qui n'a pas été vérifié : le schéma à travers une migration régénérée par `drizzle-kit` (les
   contraintes ont été essayées en SQL sur la migration de `e5df330`) ; PostgreSQL ailleurs qu'en
   version 16 ; les droits du rôle de production.
+
+## Révision du 25 décembre 2026 — forme de `public_jwk`
+
+Écrite après l'application des amendements A1 à A12 dans la version 1.2.0 et après la livraison des
+six conditions de la revue sur la PR #3 (tête `7bd7f04`). Elle remplace la contrainte de
+`public_jwk` de A7 sans réécrire A7 : les amendements portent les numéros A23 et A24.
+
+### Constat
+
+La contrainte de A7 ne regarde que le nom des membres de premier niveau, le `kid` et l'`alg`. Le
+code de la PR #3 l'applique à l'identique : le défaut est dans le texte de cet ADR et de la
+spécification, pas dans l'implémentation. Sur la migration `0000` de `7bd7f04`, PostgreSQL 16.16,
+dans la table `signing_keys` réelle, 94 des 139 lignes hostiles essayées sont acceptées, dont
+(reproduit) :
+
+| Valeur acceptée par A7                                                                                    | Ce qui manque à A7                       |
+| :-------------------------------------------------------------------------------------------------------- | :--------------------------------------- |
+| Un objet portant `d` et `p` placé sous `n`                                                                | Type JSON des membres                    |
+| Un JWK réduit à `kid` et `alg`                                                                            | Membres obligatoires                     |
+| Un JWK EC sur une ligne `RS256` ; un JWK RSA portant en plus `x`                                          | Famille de membres liée à l'algorithme   |
+| `kid` en tableau, nombre ou booléen dont le texte égale le `kid` de la ligne                              | Type JSON de `kid` (`->>` rend du texte) |
+| `use: "enc"`, `crv: "P-384"`, `kty: "oct"`, `e: "AQ"` (exposant 1)                                        | Valeur des constantes                    |
+| `x` numérique, `n: null`, `e: 65537` en nombre                                                            | Type JSON des membres                    |
+| Dans `n` : une chaîne vide, un module de 1024 bits, un JWK privé sérialisé, une enveloppe `SEC-04`, 1 Mio | Format et longueur de `n`, `x`, `y`      |
+
+Les lignes que A7 refusait (membre privé de premier niveau, chaîne JSON, tableau, `kid` ou `alg`
+d'une autre ligne) restent refusées par les trois formes étudiées ci-dessous.
+
+### Options étudiées
+
+Les quatre formes ont été essayées sur le même jeu de 150 lignes : 5 valeurs réelles de
+`@authbase/crypto` (`add2006`) à accepter, 139 valeurs hostiles à refuser avec `23514`, 6 valeurs
+qu'aucune contrainte de forme ne peut refuser. Chaque forme est essayée seule, dans une table sans
+`signing_keys_algorithm_check` : deux des 96 lignes que A7 y accepte portent un algorithme hors
+liste, que la table réelle refuse par cette autre contrainte, d'où 94 dans le constat.
+
+| Forme                                                                                   | Valeurs réelles acceptées | Valeurs hostiles acceptées | Expression immuable | Raison de l'écarter                                                                                                                                                                                                                                                                                        |
+| :-------------------------------------------------------------------------------------- | :------------------------ | :------------------------- | :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A7, liste blanche de membres                                                            | 5 sur 5                   | 96 sur 139                 | Oui                 | Voir le constat.                                                                                                                                                                                                                                                                                           |
+| `CASE` par algorithme sur les membres et leur type (agent Data & Infra, non poussée)    | 5 sur 5                   | 35 sur 139                 | Oui                 | `n`, `e`, `x` et `y` restent des chaînes quelconques : exposant 1 ou 3, module de 1024 bits, chaîne vide, JWK privé sérialisé, 1 Mio. Le refus d'un scalaire JSON en `23514` plutôt qu'en `22023` (`cannot delete from scalar`) dépend de l'ordre d'évaluation d'un `AND`, que PostgreSQL ne garantit pas. |
+| Reconstruction avec `jsonb_build_object` (correctif de Bugbot, `cad98b2`, non fusionné) | 5 sur 5                   | 35 sur 139                 | Non                 | Mêmes 35 valeurs. `jsonb_build_object` est `STABLE` : PostgreSQL refuse l'expression comme expression d'index (`42P17`), alors que les 36 `CHECK` de `7bd7f04` y sont acceptés.                                                                                                                            |
+| Reconstruction avec `jsonb_object(text[])`, constantes et formats (retenue, A23)        | 5 sur 5                   | 0 sur 139                  | Oui                 | —                                                                                                                                                                                                                                                                                                          |
+
+Les deux formes écartées ferment le défaut signalé : elles refusent les huit valeurs relevées par
+l'agent Data & Infra. Elles sont écartées parce que A23 ferme davantage pour le même coût, et non
+parce qu'elles seraient fausses.
+
+Sur la fonction `STABLE` déjà présente : `'v' || encryption_key_version` passe par `textanycat`,
+`STABLE` au catalogue. C'est une fonction SQL que le planificateur remplace par son corps
+(`$1 || $2::text`, sortie d'un `integer`, immuable) : l'expression est acceptée comme expression
+d'index, avec ou sans `::text` (reproduit). La contrainte de `private_key_encrypted` n'est pas
+modifiée.
+
+### Décision
+
+A7 est remplacé pour `public_jwk`. La contrainte compare la colonne au JWK reconstruit à partir des
+colonnes de la ligne et des seuls membres qui varient d'une clé à l'autre.
+
+- **Égalité avec un objet reconstruit.** `jsonb_object(text[])` ne produit que des chaînes : un
+  membre en trop, un membre manquant, un membre qui n'est pas une chaîne JSON ou une constante
+  différente rendent les deux objets inégaux. `kid` vient de la colonne `kid`, `alg` de la branche
+  du `CASE`, donc de la colonne `algorithm`.
+- **`IS TRUE`.** Un `CHECK` passe quand son expression vaut `NULL`. Avec `n: null`, l'objet
+  reconstruit porte lui aussi `null`, l'égalité est vraie et le contrôle de format vaut `NULL` :
+  sans `IS TRUE`, la ligne passe (reproduit).
+- **`ELSE false`.** Un algorithme ajouté à `signing_keys_algorithm_check` sans sa branche est
+  refusé au lieu de n'être soumis à aucun contrôle.
+- **Aucun opérateur qui lève une erreur.** `->>` rend `NULL` sur un scalaire ou un tableau : une
+  valeur qui n'est pas un objet est refusée avec `23514` quel que soit l'ordre d'évaluation.
+- **Formats.** `e` vaut `AQAB` (65537) ; `n` est en base64url sans remplissage et compte 342, 512
+  ou 683 caractères, soit 2048, 3072 ou 4096 bits (A2) ; `x` et `y` comptent 43 caractères (P-256).
+  La longueur de `n` est testée par `length()` : PostgreSQL limite à 255 la borne d'un
+  quantificateur d'expression régulière, `{342}` lève `2201B` (reproduit).
+- **Fonctions immuables seulement.** Voir A24.
+
+Le type TypeScript de la colonne (`RsaPublicJwk | EcPublicJwk`, membres privés en `never`) n'est pas
+modifié.
+
+### A23 — Section 5.2, table 8 `signing_keys`, colonne `public_jwk`
+
+Remplacer le contenu de la cellule « Contraintes / Notes » de la ligne `public_jwk` par :
+
+> JWK public, exactement celui que `@authbase/crypto` produit pour l'algorithme de la ligne. `CHECK ((CASE algorithm WHEN 'RS256' THEN public_jwk = jsonb_object(ARRAY['kty', 'RSA', 'kid', kid, 'alg', 'RS256', 'use', 'sig', 'n', public_jwk->>'n', 'e', 'AQAB']) AND (public_jwk->>'n') ~ '^[A-Za-z0-9_-]+$' AND length(public_jwk->>'n') IN (342, 512, 683) WHEN 'ES256' THEN public_jwk = jsonb_object(ARRAY['kty', 'EC', 'kid', kid, 'alg', 'ES256', 'use', 'sig', 'crv', 'P-256', 'x', public_jwk->>'x', 'y', public_jwk->>'y']) AND (public_jwk->>'x') ~ '^[A-Za-z0-9_-]{43}$' AND (public_jwk->>'y') ~ '^[A-Za-z0-9_-]{43}$' ELSE false END) IS TRUE)`. La colonne est comparée au JWK reconstruit à partir de la ligne : un membre en trop, manquant, qui n'est pas une chaîne JSON ou qui diffère de la constante attendue la fait refuser. `IS TRUE` : un `CHECK` passe sur `NULL`, ce que produirait un membre `null`. `ELSE false` : un algorithme ajouté sans sa branche est refusé. Contrôle de forme et non d'authenticité : une clé publique valide substituée, ou un scalaire privé de même longueur placé dans `n`, `x` ou `y`, le satisfont. Colonne non authentifiée : voir `SEC-09` (6).
+
+Le nom de la contrainte reste `signing_keys_public_jwk_check`. Écrite sur plusieurs lignes, la même
+expression :
+
+```sql
+CONSTRAINT signing_keys_public_jwk_check CHECK ((
+  CASE algorithm
+    WHEN 'RS256' THEN
+      public_jwk = jsonb_object(ARRAY[
+        'kty', 'RSA', 'kid', kid, 'alg', 'RS256', 'use', 'sig',
+        'n', public_jwk->>'n', 'e', 'AQAB'])
+      AND (public_jwk->>'n') ~ '^[A-Za-z0-9_-]+$'
+      AND length(public_jwk->>'n') IN (342, 512, 683)
+    WHEN 'ES256' THEN
+      public_jwk = jsonb_object(ARRAY[
+        'kty', 'EC', 'kid', kid, 'alg', 'ES256', 'use', 'sig', 'crv', 'P-256',
+        'x', public_jwk->>'x', 'y', public_jwk->>'y'])
+      AND (public_jwk->>'x') ~ '^[A-Za-z0-9_-]{43}$'
+      AND (public_jwk->>'y') ~ '^[A-Za-z0-9_-]{43}$'
+    ELSE false
+  END) IS TRUE)
+```
+
+### A24 — Section 5.1, conventions
+
+Ajouter une puce :
+
+> **Contraintes `CHECK`** : l'expression d'un `CHECK` est immuable. PostgreSQL le suppose sans le vérifier ; un test d'intégration le vérifie en créant, dans une transaction annulée, un index sur l'expression de chaque `CHECK` du schéma, ce que PostgreSQL refuse (`42P17`) dès qu'une fonction appelée n'est pas `IMMUTABLE` après simplification. Sont ainsi exclus `now()`, `jsonb_build_object` et `to_jsonb`.
+
+### Tests que l'implémentation doit avoir
+
+Chaque refus porte sur une ligne valide par ailleurs, et vérifie le code `23514` et le nom
+`signing_keys_public_jwk_check`. « Chaque » signifie un test par valeur.
+
+| #   | Cas                                                                                                                                                                                                                                                                                                  |
+| :-- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| N1  | Acceptés : les JWK publics de `generateSigningKey` en RS256 de 2048, 3072 et 4096 bits et en ES256 ; les mêmes, membres dans un autre ordre.                                                                                                                                                         |
+| N2  | Document qui n'est pas un objet : chaîne JSON contenant le JWK privé, tableau contenant le JWK privé, `null` JSON, nombre, booléen ; objet vide.                                                                                                                                                     |
+| N3  | Membre en trop, chacun : `d`, `p`, `q`, `dp`, `dq`, `qi`, `oth`, `k` ; `x` sur un JWK RSA, `n` et `e` sur un JWK EC ; `key_ops`, `x5c`, un nom vide, `D` ; JWK privé complet, RSA et EC.                                                                                                             |
+| N4  | Membre manquant, chacun : `kty`, `kid`, `alg`, `use`, `n`, `e` pour RSA ; `kty`, `kid`, `alg`, `use`, `crv`, `x`, `y` pour EC.                                                                                                                                                                       |
+| N5  | Pour chaque membre de chaque famille : `null` JSON, tableau contenant la bonne valeur, objet. En plus : `e: 65537` et `x` en nombre, `y` en nombre de 43 chiffres, `n: true`, `kid` en nombre et en booléen dont le texte égale le `kid` de la ligne, `kid` en tableau dont le texte égale le `kid`. |
+| N6  | Constantes : `kty` de l'autre famille, `oct`, `rsa` ; `use` valant `enc` ou vide ; `crv` valant `P-384`, `secp256k1`, `p-256` ; `e` valant `AQ`, `Aw`, vide, `AQAB==` ; `alg` valant `PS256` ou `none` sur une ligne `RS256` ; `kid` d'une autre ligne, `kid` suivi d'une espace.                    |
+| N7  | Famille contre algorithme : JWK EC sur une ligne `RS256`, avec `alg` `ES256` puis `RS256` ; JWK RSA sur une ligne `ES256`, avec `alg` `RS256` puis `ES256`.                                                                                                                                          |
+| N8  | `n` : vide ; 341, 343, 511, 513, 682, 684, 171 et 256 caractères ; `+` et `/` ; `=` final ; saut de ligne avant, après, et au milieu ; un caractère non ASCII dans 342 caractères ; JWK privé sérialisé ; en-tête PEM ; enveloppe `SEC-04` ; 1 Mio.                                                  |
+| N9  | `x`, puis `y`, chacun : vide ; 42, 44 et 64 caractères ; un caractère de base64 standard ; saut de ligne final.                                                                                                                                                                                      |
+| N10 | Branche `ELSE false` : dans une transaction annulée qui retire `signing_keys_algorithm_check`, une ligne d'algorithme `PS256` portant un JWK RSA cohérent est refusée par `signing_keys_public_jwk_check`.                                                                                           |
+| N11 | A24 : chaque `CHECK` du schéma est accepté comme expression d'index.                                                                                                                                                                                                                                 |
+
+Mutations que ces tests doivent tuer, essayées sur l'expression de A23 (53 mutations, 51 tuées par
+le jeu ci-dessus) : `IS TRUE` retiré ou remplacé par `IS NOT FALSE` ; `=` remplacé par `@>` ou `<@` dans
+chaque branche ; chaque constante (`kty`, `alg`, `use`, `crv`, `e`) et `kid` pris dans le document
+au lieu de la ligne ; un membre retiré du modèle ; retrait ou affaiblissement de chaque contrôle de
+format (ancres, alphabet, chacune des trois longueurs, longueur ajoutée, intervalle à la place de la
+liste, `{43}` en `{42}`, `{44}`, `{43,}`, `{1,43}`, `{0,43}`) ; branches échangées ; branche `ES256`
+retirée ; `ELSE true`. Deux mutations sont équivalentes et ne peuvent pas être tuées :
+`octet_length` à la place de `length` (l'alphabet est ASCII) et `ELSE NULL` (absorbé par
+`IS TRUE`).
+
+### Ce que la contrainte ne garantit pas
+
+La contrainte empêche une inversion de variables dans un service (JWK privé, enveloppe, PEM ou clé
+d'un autre algorithme écrits dans la colonne). Elle n'authentifie pas la colonne. Restent acceptés
+(reproduit pour les cinq premières lignes) :
+
+| Valeur acceptée                                                                                                                              | Pourquoi aucune contrainte de forme ne la voit                                           |
+| :------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| La clé publique valide d'une autre paire de clés, sous le `kid` de la ligne                                                                  | Rien dans la ligne ne la distingue de la bonne : la base ne déchiffre pas la clé privée. |
+| L'exposant privé `d` d'une clé RSA dans `n` ; un facteur premier d'une clé de 4096 bits dans le `n` d'une clé de 2048 bits                   | Même alphabet et même longueur qu'un module.                                             |
+| Le scalaire privé `d` d'une clé EC dans `x`                                                                                                  | 43 caractères de base64url, comme une coordonnée.                                        |
+| `x` et `y` qui ne sont pas un point de P-256                                                                                                 | L'appartenance à la courbe ne s'exprime pas en SQL.                                      |
+| Un module pair, nul, ou encodé avec un octet nul de tête                                                                                     | Idem pour la validité arithmétique et l'encodage canonique.                              |
+| Une valeur écrite par qui peut retirer la contrainte (propriétaire de la table) ; un `kid` qui ne suit pas `ab_k_<YYYYMMDD>_<12 caractères>` | Hors de portée d'un `CHECK` de cette colonne.                                            |
+
+La défense est `SEC-09` (6), inchangée : le service JWKS publie et utilise le JWK public dérivé de
+la clé privée déchiffrée, authentifiée par l'enveloppe et liée au `kid` par l'AAD ; il compare ce
+JWK à la colonne au chargement et ne publie pas la clé en cas d'écart. Une revue qui lit
+`signing_keys_public_jwk_check` comme une preuve que la colonne est intègre se trompe : la ligne
+V11 de la [checklist](../security/security-review-checklist.md) reste exigible quelle que soit la
+contrainte. Une ligne refusée apparaît en entier, JWK compris, dans le champ `detail` de l'erreur
+du pilote : A12 s'applique.
+
+### Vérifications
+
+Exécuté, sur PostgreSQL 16.16 :
+
+- les 150 lignes du jeu contre les quatre formes, dans une table par forme, puis contre la table
+  `signing_keys` de la migration de `7bd7f04` et contre celle d'un arbre local portant A23 ;
+- A23 écrit dans le schéma Drizzle d'un arbre local de `7bd7f04`, migration `0000` régénérée par
+  `drizzle-kit` : `typecheck`, `lint`, 91 tests unitaires et 356 tests d'intégration passent sans
+  autre modification ;
+- les 53 mutations de l'expression ;
+- l'immuabilité des 36 `CHECK` de `7bd7f04` et des quatre formes ;
+- une sauvegarde `pg_dump` de la base portant A23 et quatre clés réelles, restaurée dans une base
+  vierge : contrainte identique, quatre lignes.
+
+Non vérifié : PostgreSQL ailleurs qu'en version 16 ; le service JWKS, qui n'existe pas encore ;
+l'effet de la contrainte sur une clé d'un algorithme futur, qui demandera une migration des deux
+contraintes.
