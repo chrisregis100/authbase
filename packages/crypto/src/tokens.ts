@@ -20,7 +20,13 @@ export function generateOpaqueToken(): string {
   return randomBytes(TOKEN_LENGTH_BYTES).toString('base64url');
 }
 
-/** Storage form of an opaque token (`SEC-05`): lowercase hex SHA-256 of its UTF-8 bytes. */
+/**
+ * Storage form of an opaque token (`SEC-05`): lowercase hex SHA-256 of its UTF-8 bytes.
+ *
+ * An empty token is hashed like any other: `hashOpaqueToken('')` is the well-known digest of the
+ * empty string. The caller must refuse an empty or missing token before hashing it or looking it
+ * up.
+ */
 export function hashOpaqueToken(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex');
 }
