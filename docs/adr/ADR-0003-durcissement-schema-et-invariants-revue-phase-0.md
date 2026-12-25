@@ -457,7 +457,7 @@ contraintes.
 
 ## Révision du 25 décembre 2026 — coût Argon2 et canal temporel de la connexion
 
-Écrite après deux remarques de relecture sur la PR #5. Elle corrige la ligne « Canal temporel » du
+Écrite après les remarques de relecture sur la PR #5. Elle corrige la ligne « Canal temporel » du
 tableau des décisions de la section 2, la ligne V1 de la checklist et la menace I-01, qui
 présentaient le re-hachage à la connexion réussie comme la fermeture de ce canal.
 
@@ -504,18 +504,21 @@ décision fixe d'où vient l'ensemble des coûts, sa borne, l'ordre, ce qui arri
 cet ensemble, et ce qui se teste.
 
 - **Coûts en usage** : le coût configuré (`ARGON2_MEMORY_COST_KIB`) et les coûts déclarés dans une
-  nouvelle variable, `ARGON2_PREVIOUS_MEMORY_COSTS_KIB` : trois au plus, chacun dans la plage de
-  `SEC-03`. L'ensemble ne dépend que de la configuration : aucune valeur stockée ne l'agrandit. Le
+  nouvelle variable, `ARGON2_OTHER_MEMORY_COSTS_KIB` : trois au plus, chacun dans la plage de
+  `SEC-03`. Y figurent les anciens coûts que portent encore des hash stockés et, pendant un
+  changement, le coût à venir. L'ensemble ne dépend que de la configuration : aucune valeur stockée ne l'agrandit. Le
   service calcule un hash factice par coût en usage, au démarrage.
 - **Suite** : une vérification par coût en usage, dans l'ordre croissant, l'une après l'autre et
   jusqu'à la dernière quel que soit le résultat des précédentes. Le hash du compte est vérifié à
   son propre coût, le hash factice aux autres ; sans compte, le hash factice à chaque coût.
-  L'existence du compte, le résultat et le statut ne sont évalués qu'après la dernière.
+  L'existence du compte, le résultat et le statut ne sont évalués qu'après la dernière
+  vérification de la tentative.
 - **Vérifications successives, pas simultanées** : le pic de mémoire reste celui du coût le plus
   élevé, et chaque vérification passe par la file bornée de D-01.
 - **Hash dont le coût n'est pas en usage** (l'exploitant a changé le coût sans déclarer l'ancien,
   ou une instance mal configurée a écrit ce hash) : la suite s'exécute avec les hash factices, puis
-  le hash est vérifié à son propre coût. Le titulaire peut se connecter, et son hash est alors
+  le hash est vérifié à son propre coût, quel que soit le statut du compte ; le statut n'est
+  évalué qu'après cette vérification. Le titulaire peut se connecter, et son hash est alors
   recalculé ; d'ici là, ce compte, et lui seul, reste distinguable par la durée. Le service le
   signale : au démarrage, il compte les hash stockés par coût et journalise un avertissement pour
   chaque coût qui n'est pas en usage.
@@ -531,6 +534,16 @@ connexion au coût par défaut, et chaque coût distinct en ajouterait un. Avec 
 hash inattendu ne pèse que sur les tentatives qui visent son compte, que les limites par IP et par
 email bornent. Le prix est un geste de l'exploitant : s'il l'oublie, le canal reste ouvert pour les
 comptes à l'ancien coût, comme avant cette révision, et le service le dit à chaque démarrage.
+
+Changer le coût de A vers B se fait en deux déploiements, pour que toutes les instances aient à
+tout moment les mêmes coûts en usage :
+
+1. déclarer B dans `ARGON2_OTHER_MEMORY_COSTS_KIB`, le coût configuré restant A ;
+2. configurer B et déclarer A à sa place.
+
+A se retire de la déclaration quand le décompte du démarrage ne montre plus aucun hash à ce coût.
+Une valeur déclarée ne se retire donc que si aucun hash ne la porte **et** si elle n'est pas le
+coût à venir d'un changement en cours.
 
 Le coût de la décision, calculé à partir des durées mesurées :
 
@@ -566,7 +579,7 @@ réponse et aucun écran ne changent. Il ajoute une variable d'environnement fac
 Dans `SEC-03`, remplacer la phrase « Exécution obligatoire d'un `verify` sur hash factice lors d'un
 login sur email inconnu. » par :
 
-> **Coûts en usage** : le `memoryCost` configuré et ceux de `ARGON2_PREVIOUS_MEMORY_COSTS_KIB` ; ils ne dépendent que de la configuration. Un hash factice est calculé par coût en usage, au démarrage. Toute tentative de connexion qui n'est pas arrêtée par une limite de débit ou par un verrouillage exécute une vérification Argon2id par coût en usage, dans l'ordre croissant, l'une après l'autre et jusqu'à la dernière : celle du hash du compte à son propre coût, celle du hash factice aux autres coûts ; sans compte, celle du hash factice à chaque coût. L'existence du compte, le résultat et le statut ne sont évalués qu'ensuite. Un hash stocké dont le coût n'est pas en usage est vérifié à son propre coût après cette suite ; au démarrage, le service compte les hash stockés par coût et journalise un avertissement pour chaque coût qui n'est pas en usage. Un hash stocké hors des paramètres ci-dessus n'est jamais vérifié : la suite s'exécute avec les hash factices, la tentative échoue et une alerte est émise. À la connexion réussie, un hash dont le coût diffère du coût configuré est recalculé au coût configuré.
+> **Coûts en usage** : le `memoryCost` configuré et ceux de `ARGON2_OTHER_MEMORY_COSTS_KIB` ; ils ne dépendent que de la configuration. Un hash factice est calculé par coût en usage, au démarrage. Toute tentative de connexion qui n'est pas arrêtée par une limite de débit ou par un verrouillage exécute une vérification Argon2id par coût en usage, dans l'ordre croissant, l'une après l'autre et jusqu'à la dernière : celle du hash du compte à son propre coût, celle du hash factice aux autres coûts ; sans compte, celle du hash factice à chaque coût. Un hash stocké dont le coût n'est pas en usage est vérifié à son propre coût après cette suite, quel que soit le statut du compte ; au démarrage, le service compte les hash stockés par coût et journalise un avertissement pour chaque coût qui n'est pas en usage. Un hash stocké hors des paramètres ci-dessus n'est jamais vérifié : la suite s'exécute avec les hash factices, la tentative échoue et une alerte est émise. L'existence du compte, le résultat et le statut ne sont évalués qu'après la dernière vérification de la tentative. À la connexion réussie, un hash dont le coût diffère du coût configuré est recalculé au coût configuré.
 
 Dans `FR-AUTH-04`, remplacer « vérifie le hash Argon2id. Si l'utilisateur n'existe pas, exécute une
 vérification Argon2id sur un hash factice pré-calculé. » par :
@@ -586,7 +599,7 @@ identiques sur » par :
 Dans la section 9.1, tableau A (`apps/idp-api`), ajouter après la ligne `ARGON2_MEMORY_COST_KIB` :
 
 ```markdown
-| `ARGON2_PREVIOUS_MEMORY_COSTS_KIB` | Liste d'entiers séparés par des virgules (`19456..262144` chacun), 3 au plus, sans doublon, aucun égal à `ARGON2_MEMORY_COST_KIB` | Non | _(vide)_ | Coûts mémoire que portent encore des hash stockés après un changement de `ARGON2_MEMORY_COST_KIB` ; la connexion exécute une vérification par coût en usage (`SEC-03`). Une valeur se retire quand plus aucun hash ne la porte. |
+| `ARGON2_OTHER_MEMORY_COSTS_KIB` | Liste d'entiers séparés par des virgules (`19456..262144` chacun), 3 au plus, sans doublon, aucun égal à `ARGON2_MEMORY_COST_KIB` | Non | _(vide)_ | Coûts mémoire, autres que le coût configuré, pour lesquels la connexion exécute aussi une vérification (`SEC-03`) : ceux que portent encore des hash stockés après un changement de `ARGON2_MEMORY_COST_KIB` et, pendant un changement, le coût à venir, déclaré avant d'être configuré. Une valeur ne se retire que si aucun hash stocké ne la porte et si elle n'est pas le coût à venir. |
 ```
 
 ### Tests que l'implémentation doit avoir
@@ -594,16 +607,16 @@ Dans la section 9.1, tableau A (`apps/idp-api`), ajouter après la ligne `ARGON2
 La propriété se vérifie sur la suite d'opérations, observée par un vérificateur injecté ou espionné,
 et non sur une durée.
 
-| #   | Test                                                                                                                                                                                                                                                                                        |
-| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| V1a | Deux coûts en usage : la suite des vérifications (nombre, coûts, ordre) est la même pour un email inconnu, un mot de passe faux sur un compte à chaque coût, un mot de passe juste, un compte `suspended` et un compte `deleted`                                                            |
-| V1b | Un seul coût en usage : une vérification et une seule par tentative                                                                                                                                                                                                                         |
-| V1c | Les vérifications qui suivent celle du compte s'exécutent que le mot de passe soit juste ou faux                                                                                                                                                                                            |
-| V1d | Hash dont le coût n'est pas en usage : la suite complète, puis sa vérification ; la connexion réussit avec le bon mot de passe ; une tentative sur un email inconnu garde la suite d'origine ; le démarrage journalise l'avertissement, avec le nombre de hash par coût et sans aucun email |
-| V1e | Une connexion réussie sur un compte à un coût déclaré réécrit le hash au coût configuré                                                                                                                                                                                                     |
-| V1f | Compte verrouillé : `423` et aucune vérification                                                                                                                                                                                                                                            |
-| V1g | Hash hors des paramètres de `SEC-03` (`m` hors plage, autre variante) : la suite s'exécute avec les hash factices, la réponse est celle d'un échec ordinaire, une alerte est émise                                                                                                          |
-| V1h | Configuration refusée au démarrage : valeur hors plage, doublon, valeur égale au coût configuré, quatre valeurs                                                                                                                                                                             |
+| #   | Test                                                                                                                                                                                                                                                                                                                                                                                                            |
+| :-- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V1a | Deux coûts en usage : la suite des vérifications (nombre, coûts, ordre) est la même pour un email inconnu, un mot de passe faux sur un compte à chaque coût, un mot de passe juste, un compte `suspended` et un compte `deleted`                                                                                                                                                                                |
+| V1b | Un seul coût en usage : une vérification et une seule par tentative                                                                                                                                                                                                                                                                                                                                             |
+| V1c | Les vérifications qui suivent celle du compte s'exécutent que le mot de passe soit juste ou faux                                                                                                                                                                                                                                                                                                                |
+| V1d | Hash dont le coût n'est pas en usage : la suite complète, puis sa vérification, pour un mot de passe faux, un mot de passe juste, un compte `suspended` et un compte `deleted` ; la connexion réussit avec le bon mot de passe sur un compte actif ; une tentative sur un email inconnu garde la suite d'origine ; le démarrage journalise l'avertissement, avec le nombre de hash par coût et sans aucun email |
+| V1e | Une connexion réussie sur un compte à un coût déclaré réécrit le hash au coût configuré                                                                                                                                                                                                                                                                                                                         |
+| V1f | Compte verrouillé : `423` et aucune vérification                                                                                                                                                                                                                                                                                                                                                                |
+| V1g | Hash hors des paramètres de `SEC-03` (`m` hors plage, autre variante) : la suite s'exécute avec les hash factices, la réponse est celle d'un échec ordinaire, une alerte est émise                                                                                                                                                                                                                              |
+| V1h | Configuration refusée au démarrage : valeur hors plage, doublon, valeur égale au coût configuré, quatre valeurs                                                                                                                                                                                                                                                                                                 |
 
 ### Ce que la décision ne ferme pas
 
@@ -612,7 +625,7 @@ et non sur une durée.
 | Le verrouillage répond `423` pour un compte existant seulement (`FR-AUTH-05`) : au plus six tentatives sur un email disent s'il a un compte                                                                                                                                                                     | Écrit dans la spécification, indépendant du coût Argon2. Bruyant : le compte est verrouillé 5 min et `auth.account_locked` est émis. Non tranché ici : [hypothèse H11](../security/threat-model.md#5-risques-résiduels-et-hypothèses) du modèle de menaces |
 | Un compte dont le coût n'est pas déclaré reste distinguable par la durée jusqu'à sa prochaine connexion réussie                                                                                                                                                                                                 | Dépend de l'exploitant ; signalé à chaque démarrage (checklist, L4)                                                                                                                                                                                        |
 | Ce qui entoure les vérifications diffère encore selon que le compte existe : l'incrément de `failed_login_attempts` n'a lieu que pour un compte                                                                                                                                                                 | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1                                                                                                                                                                                           |
-| Pendant un déploiement qui change le coût, les instances de l'ancienne configuration ne comptent pas le nouveau coût parmi les coûts en usage : un hash écrit entre-temps au nouveau coût y est distinguable                                                                                                    | Fenêtre bornée au déploiement ; déduit. Se ferme en déclarant d'abord le futur coût sur toutes les instances, puis en basculant                                                                                                                            |
+| Si le coût est changé en un seul déploiement, les instances de l'ancienne configuration ne comptent pas le nouveau coût parmi les coûts en usage : un hash écrit entre-temps au nouveau coût y est distinguable                                                                                                 | Fenêtre bornée au déploiement ; déduit. Le changement en deux déploiements décrit plus haut la ferme (checklist, L4)                                                                                                                                       |
 | La durée totale d'une tentative dit combien de coûts sont en usage                                                                                                                                                                                                                                              | Ce n'est pas un secret                                                                                                                                                                                                                                     |
 | Un compte dont le titulaire ne revient jamais garde son coût : l'exploitant le laisse déclaré, ou le retire et accepte que ce compte redevienne distinguable. Invalider ces hash imposerait une réinitialisation : c'est une décision de périmètre produit, qui relèverait de Régis KIKI et n'est pas prise ici | Conséquence assumée                                                                                                                                                                                                                                        |
 
