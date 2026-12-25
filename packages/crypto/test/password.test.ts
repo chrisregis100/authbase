@@ -23,6 +23,12 @@ const REFERENCE_HASH_64_MIB =
 const REFERENCE_HASH_19_MIB =
   '$argon2id$v=19$m=19456,t=3,p=1$Zml4ZWQtdGVzdC1zYWx0IQ$DkW4mARAY+/xxCf0FK6bhb3owKW5Lx6iJC/7NxhpcOU';
 
+// The stored form of "café office 1234" is its NFKC form in UTF-8, with é as U+00E9:
+//   printf 'caf\xc3\xa9 office 1234' | argon2 'fixed-test-salt!' -id -k 19456 -t 3 -p 1 -l 32
+// argon2-cffi 25.1.0 gives the same hash for the same bytes.
+const REFERENCE_HASH_NFKC =
+  '$argon2id$v=19$m=19456,t=3,p=1$Zml4ZWQtdGVzdC1zYWx0IQ$4NsftFV6LBAhkNk877JsyR3X3+nKym85IWjUiH3nGaQ';
+
 const PHC_PATTERN = /^\$argon2id\$v=19\$m=(\d+),t=3,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
 
 describe('hashPassword', () => {
@@ -82,6 +88,38 @@ describe('verifyPassword', () => {
     const passwordHash = await hashPassword(composed, FAST);
 
     await expect(verifyPassword(decomposed, passwordHash)).resolves.toBe(true);
+  });
+
+  it('treats full-width characters as their ASCII counterparts (NFKC, not NFC)', async () => {
+    const fullWidth = 'ｐａｓｓｗｏｒｄ１２３４';
+    const ascii = 'password1234';
+    expect(fullWidth).not.toBe(ascii);
+    expect(fullWidth.normalize('NFC')).toBe(fullWidth);
+    expect(fullWidth.normalize('NFKC')).toBe(ascii);
+
+    await expect(verifyPassword(ascii, await hashPassword(fullWidth, FAST))).resolves.toBe(true);
+    await expect(verifyPassword(fullWidth, await hashPassword(ascii, FAST))).resolves.toBe(true);
+  });
+
+  it('treats the ligature U+FB03 as the letters "ffi" (NFKC, not NFC)', async () => {
+    const ligature = 'o\uFB03ce-passphrase-1';
+    const letters = 'office-passphrase-1';
+    expect(ligature.normalize('NFC')).toBe(ligature);
+    expect(ligature.normalize('NFKC')).toBe(letters);
+
+    await expect(verifyPassword(letters, await hashPassword(ligature, FAST))).resolves.toBe(true);
+    await expect(verifyPassword(ligature, await hashPassword(letters, FAST))).resolves.toBe(true);
+  });
+
+  it('hashes the composed NFKC form, so hashes already stored keep verifying', async () => {
+    const stored = 'caf\u00e9 office 1234';
+    const typed = 'cafe\u0301 o\uFB03ce \uFF11\uFF12\uFF13\uFF14';
+    expect(typed.normalize('NFKC')).toBe(stored);
+    expect(typed.normalize('NFKD')).not.toBe(stored);
+
+    await expect(verifyPassword(stored, REFERENCE_HASH_NFKC)).resolves.toBe(true);
+    await expect(verifyPassword(typed, REFERENCE_HASH_NFKC)).resolves.toBe(true);
+    await expect(verifyPassword('cafe office 1234', REFERENCE_HASH_NFKC)).resolves.toBe(false);
   });
 
   it('neither trims nor truncates the password', async () => {

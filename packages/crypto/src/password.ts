@@ -45,6 +45,8 @@ function resolveMemoryCost(options: PasswordHashOptions): number {
 
 // NIST SP 800-63B rev. 3, section 5.1.1.2: the same passphrase typed on two systems can arrive
 // composed or decomposed, so it is normalized before hashing. Nothing is trimmed or truncated.
+// The form is fixed: stored hashes are hashes of the NFKC form, and with any other form, NFKD
+// included, passwords that hold an affected character would stop verifying.
 function normalizePassword(password: string): string {
   return password.normalize('NFKC');
 }
