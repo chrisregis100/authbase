@@ -1,3 +1,5 @@
+import pg from 'pg';
+
 // Throwaway credentials of the local Docker Compose stack (infra/docker).
 export const LOCAL_DEV_DATABASE_URL =
   'postgres://authbase:authbase_dev_password@localhost:5432/authbase';
@@ -5,11 +7,18 @@ export const LOCAL_DEV_DATABASE_URL =
 const COMMANDS = ['migrate', 'reset'] as const;
 export type CliCommand = (typeof COMMANDS)[number];
 
-const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+// Exact spellings only. Every other way to designate this machine (LOCALHOST,
+// 127.0.0.2, 0.0.0.0, a name resolving to it) counts as remote: refusing a
+// local database is harmless, accepting a remote one is not.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
 export interface CliConfig {
   command: CliCommand;
-  url: string;
+  /**
+   * Not connected yet. `target` and the reset guard are read from this very
+   * client, so they describe the server it connects to.
+   */
+  client: pg.Client;
   /** Host, port and database name, without credentials: safe to print. */
   target: string;
 }
@@ -24,9 +33,44 @@ function isCommand(value: string | undefined): value is CliCommand {
   return COMMANDS.some((command) => command === value);
 }
 
+function createClient(url: string, command: CliCommand): pg.Client | undefined {
+  try {
+    return new pg.Client({ connectionString: url, application_name: `authbase-${command}` });
+  } catch {
+    // The error of the driver may quote the URL, which carries the password.
+    return undefined;
+  }
+}
+
 /**
- * Resolves what the CLI must do from its arguments and environment. Refusal
- * messages never include the URL, which carries the password.
+ * Describes where `client` connects, from the fields node-postgres connects
+ * with. The URL is deliberately never parsed here: node-postgres lets `host`
+ * and `port` query parameters replace its authority, percent-decodes the host,
+ * and takes what the URL omits from PGHOST, PGPORT and PGDATABASE, so a second
+ * reading of the same string can name another server than the one reached.
+ */
+function describeTarget(client: pg.Client): { label: string; isLocal: boolean } {
+  const port = String(client.port);
+  const database = client.database ?? '(default database)';
+
+  // node-postgres opens a Unix socket exactly when the host starts with '/'.
+  // Such a socket cannot leave this machine: it is local, like a loopback address.
+  if (client.host.startsWith('/')) {
+    return {
+      label: `Unix socket ${client.host}/.s.PGSQL.${port}, database ${database}`,
+      isLocal: true,
+    };
+  }
+
+  const host = client.host.includes(':') ? `[${client.host}]` : client.host;
+  return { label: `${host}:${port}/${database}`, isLocal: LOOPBACK_HOSTS.has(client.host) };
+}
+
+/**
+ * Resolves what the CLI must do from its arguments and environment. `env`
+ * supplies NODE_ENV and DATABASE_URL; node-postgres reads the PG* variables
+ * from the process environment, and the returned target accounts for them.
+ * Refusal messages never include the URL, which carries the password.
  */
 export function resolveCliConfig(
   args: readonly string[],
@@ -45,28 +89,25 @@ export function resolveCliConfig(
   if (env.DATABASE_URL === undefined && isProduction) {
     return refuse('DATABASE_URL is required when NODE_ENV is production.');
   }
-  if (!URL.canParse(env.DATABASE_URL ?? LOCAL_DEV_DATABASE_URL)) {
-    return refuse('DATABASE_URL is not a valid URL.');
-  }
-  const url = new URL(env.DATABASE_URL ?? LOCAL_DEV_DATABASE_URL);
-  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
-    return refuse('DATABASE_URL must use the postgres:// scheme.');
+  if (command === 'reset' && isProduction) {
+    return refuse('reset is disabled when NODE_ENV is production.');
   }
 
-  if (command === 'reset') {
-    if (isProduction) {
-      return refuse('reset is disabled when NODE_ENV is production.');
-    }
-    if (!LOCAL_HOSTNAMES.has(url.hostname) && !flags.includes('--allow-remote')) {
-      return refuse(
-        `reset would erase a database on ${url.hostname}, which is not this machine. ` +
-          'Pass --allow-remote to confirm.',
-      );
-    }
+  const url = env.DATABASE_URL ?? LOCAL_DEV_DATABASE_URL;
+  // node-postgres also accepts socket paths, the socket: scheme and relative
+  // references. This only narrows what it is given: it designates no target.
+  const client = /^postgres(?:ql)?:\/\//.test(url) ? createClient(url, command) : undefined;
+  if (client === undefined) {
+    return refuse('DATABASE_URL must be a valid postgres:// or postgresql:// connection URL.');
   }
 
-  return {
-    ok: true,
-    config: { command, url: url.toString(), target: `${url.host}${url.pathname}` },
-  };
+  const target = describeTarget(client);
+  if (command === 'reset' && !target.isLocal && !flags.includes('--allow-remote')) {
+    return refuse(
+      `reset would erase ${target.label}, which is neither a Unix socket nor one of ` +
+        `${[...LOOPBACK_HOSTS].join(', ')}. Pass --allow-remote to confirm.`,
+    );
+  }
+
+  return { ok: true, config: { command, client, target: target.label } };
 }

@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { resolveCliConfig } from '../../src/cli-config.js';
 import { runMigrations } from '../../src/index.js';
-import { resetDatabase } from '../../src/migrate.js';
+import { applyMigrations, resetDatabase } from '../../src/migrate.js';
 
 import { createTestDatabase } from './support/test-database.js';
 import type { TestDatabase } from './support/test-database.js';
@@ -42,6 +43,19 @@ async function countAppliedMigrations(url: string): Promise<number> {
     'SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations',
   );
   return rows[0]?.count ?? 0;
+}
+
+/**
+ * The client the CLI would connect for this URL, announcing this database.
+ * Confirmed with --allow-remote: the test server may not be on this machine.
+ */
+function cliClient(command: 'migrate' | 'reset', url: string): pg.Client {
+  const result = resolveCliConfig([command, '--allow-remote'], { DATABASE_URL: url });
+  if (!result.ok) {
+    throw new Error(result.message);
+  }
+  expect(result.config.target).toContain(new URL(url).pathname);
+  return result.config.client;
 }
 
 const TABLES = [
@@ -108,11 +122,35 @@ describe('migrations on an empty database', () => {
        CREATE TABLE leftover (id integer)`,
     );
 
-    await resetDatabase(database.url);
+    await resetDatabase(cliClient('reset', database.url));
 
     const journal = await readJournal();
     await expect(listTables(database.url)).resolves.toEqual(TABLES);
     await expect(query(database.url, 'SELECT id FROM users')).resolves.toEqual([]);
     await expect(countAppliedMigrations(database.url)).resolves.toBe(journal.entries.length);
+  });
+
+  it('the migrate command of the CLI migrates the database it announces', async () => {
+    await applyMigrations(cliClient('migrate', database.url));
+
+    await expect(listTables(database.url)).resolves.toEqual(TABLES);
+  });
+
+  it('reset waits for a running migration instead of dropping under it', async () => {
+    const holder = new pg.Client({ connectionString: database.url });
+    await holder.connect();
+    // The key is MIGRATION_LOCK_KEY of src/migrate.ts.
+    await holder.query('SELECT pg_advisory_lock(4703116)');
+
+    let finished = false;
+    const reset = resetDatabase(cliClient('reset', database.url)).then(() => {
+      finished = true;
+    });
+    await new Promise((resolveWaited) => setTimeout(resolveWaited, 300));
+    expect(finished).toBe(false);
+
+    await holder.end();
+    await reset;
+    await expect(listTables(database.url)).resolves.toEqual(TABLES);
   });
 });

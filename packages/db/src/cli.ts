@@ -1,5 +1,5 @@
 import { resolveCliConfig } from './cli-config.js';
-import { resetDatabase, runMigrations } from './migrate.js';
+import { applyMigrations, resetDatabase } from './migrate.js';
 
 const result = resolveCliConfig(process.argv.slice(2), process.env);
 
@@ -7,14 +7,14 @@ if (!result.ok) {
   console.error(result.message);
   process.exitCode = 1;
 } else {
-  const { command, target, url } = result.config;
+  const { command, client, target } = result.config;
   try {
     if (command === 'reset') {
       console.log(`Resetting ${target}: dropping every object, then applying all migrations`);
-      await resetDatabase(url);
+      await resetDatabase(client);
     } else {
       console.log(`Applying pending migrations to ${target}`);
-      await runMigrations(url);
+      await applyMigrations(client);
     }
     console.log('Done');
   } catch (error) {
