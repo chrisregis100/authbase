@@ -3,12 +3,29 @@ import type { Context, ErrorHandler, NotFoundHandler } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 
 import type { AppEnv } from '../context.js';
-import { apiErrorBody, errorCodeForStatus } from '../http/errors.js';
+import { isApiRequestError } from '../http/api-error.js';
+import { apiErrorBody, errorCodeForStatus, statusForError } from '../http/errors.js';
 import { toSafeLogError } from '../logging/db-error.js';
 
 export function errorHandler(): ErrorHandler<AppEnv> {
   return (error, c) => {
     const requestId = readRequestId(c);
+
+    if (isApiRequestError(error)) {
+      if (error.code === 'INTERNAL_ERROR' || error.code === 'SERVICE_UNAVAILABLE') {
+        c.get('logger').error({ err: toSafeLogError(error), code: error.code }, 'request failed');
+      }
+      if (error.headers !== undefined) {
+        for (const [name, value] of Object.entries(error.headers)) {
+          c.header(name, value);
+        }
+      }
+      const status = statusForError(error.code);
+      const body = apiErrorBody(error.code, requestId);
+      const payload = error.details === undefined ? body : { ...body, details: error.details };
+      return c.json(payload, status as 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 500 | 503);
+    }
+
     c.get('logger').error({ err: toSafeLogError(error) }, 'request failed');
 
     if (error instanceof HTTPException) {

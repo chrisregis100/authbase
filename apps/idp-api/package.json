@@ -19,6 +19,7 @@
     "@authbase/contracts": "workspace:*",
     "@authbase/crypto": "workspace:*",
     "@authbase/db": "workspace:*",
+    "@authbase/email": "workspace:*",
     "@hono/node-server": "^2.2.0",
     "drizzle-orm": "catalog:",
     "hono": "^5.0.5",

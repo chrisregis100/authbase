@@ -50,6 +50,9 @@ importers:
       '@authbase/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@authbase/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@hono/node-server':
         specifier: ^2.2.0
         version: 2.2.0(hono@5.0.5)
