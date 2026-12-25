@@ -25,6 +25,7 @@ interface CachedRefresh {
 const inflight = new Map<string, Promise<RefreshOutcome>>();
 const recentRotations = new Map<string, CachedRefresh>();
 const loggedOutSids = new Map<string, number>();
+const loggedOutRefreshTokens = new Map<string, number>();
 
 export async function refreshDemoSession(input: {
   client: AuthBaseClient;
@@ -32,7 +33,7 @@ export async function refreshDemoSession(input: {
   user: AuthBaseUserClaims;
 }): Promise<RefreshOutcome> {
   pruneExpiredState();
-  if (isSessionLoggedOut(input.user.sid)) {
+  if (isRefreshTokenLoggedOut(input.refreshToken) || isSessionLoggedOut(input.user.sid)) {
     return { kind: 'invalid_grant' };
   }
 
@@ -59,14 +60,34 @@ export async function refreshDemoSession(input: {
   return work;
 }
 
-export function markSessionLoggedOut(sid: string): void {
+export function markSessionLoggedOut(sid: string, refreshToken?: string): void {
   pruneExpiredState();
   loggedOutSids.set(sid, Date.now() + LOGOUT_GRACE_MS);
+  if (refreshToken !== undefined && refreshToken !== '') {
+    loggedOutRefreshTokens.set(hashToken(refreshToken), Date.now() + LOGOUT_GRACE_MS);
+  }
   for (const [key, cached] of recentRotations) {
     if (cached.payload.user.sid === sid) {
       recentRotations.delete(key);
     }
   }
+}
+
+export function clearSessionLoggedOut(sid: string): void {
+  loggedOutSids.delete(sid);
+}
+
+export function isRefreshTokenLoggedOut(refreshToken: string): boolean {
+  const key = hashToken(refreshToken);
+  const expiresAtMs = loggedOutRefreshTokens.get(key);
+  if (expiresAtMs === undefined) {
+    return false;
+  }
+  if (expiresAtMs <= Date.now()) {
+    loggedOutRefreshTokens.delete(key);
+    return false;
+  }
+  return true;
 }
 
 export function isSessionLoggedOut(sid: string): boolean {
@@ -85,6 +106,7 @@ export function resetRefreshStateForTests(): void {
   inflight.clear();
   recentRotations.clear();
   loggedOutSids.clear();
+  loggedOutRefreshTokens.clear();
 }
 
 async function rotateSession(
@@ -100,7 +122,12 @@ async function rotateSession(
     tokens = await input.client.refreshTokens(input.refreshToken);
   } catch (error) {
     const reused = readRecentRotation(key);
-    if (reused !== undefined && !isSessionLoggedOut(reused.user.sid)) {
+    if (
+      reused !== undefined &&
+      !isSessionLoggedOut(reused.user.sid) &&
+      (reused.tokens.refreshToken === undefined ||
+        !isRefreshTokenLoggedOut(reused.tokens.refreshToken))
+    ) {
       return { kind: 'ok', payload: reused };
     }
     if (isInvalidGrant(error) || isPostRotationFailure(error)) {
@@ -109,7 +136,7 @@ async function rotateSession(
     return { kind: 'transient' };
   }
 
-  if (isSessionLoggedOut(input.user.sid)) {
+  if (isRefreshTokenLoggedOut(input.refreshToken) || isSessionLoggedOut(input.user.sid)) {
     return { kind: 'invalid_grant' };
   }
 
@@ -163,6 +190,11 @@ function pruneExpiredState(): void {
   for (const [sid, expiresAtMs] of loggedOutSids) {
     if (expiresAtMs <= now) {
       loggedOutSids.delete(sid);
+    }
+  }
+  for (const [key, expiresAtMs] of loggedOutRefreshTokens) {
+    if (expiresAtMs <= now) {
+      loggedOutRefreshTokens.delete(key);
     }
   }
 }

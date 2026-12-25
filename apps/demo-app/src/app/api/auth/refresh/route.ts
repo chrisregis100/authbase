@@ -2,7 +2,11 @@ import { getServerSession } from '@authbase/sdk/next';
 
 import { getAuthRuntime } from '@/lib/auth';
 import { isCrossSiteRequest, jsonResponse, redirectResponse, requestOrigin } from '@/lib/http';
-import { isSessionLoggedOut, refreshDemoSession } from '@/lib/refresh-session';
+import {
+  isRefreshTokenLoggedOut,
+  isSessionLoggedOut,
+  refreshDemoSession,
+} from '@/lib/refresh-session';
 import { clearSessionCookies, writeSessionCookies } from '@/lib/rp-session';
 
 export async function POST(request: Request): Promise<Response> {
@@ -25,7 +29,11 @@ export async function POST(request: Request): Promise<Response> {
     }
     return jsonResponse(401, { error: 'unauthenticated' });
   }
-  if (session.tokens.refreshToken === undefined || isSessionLoggedOut(session.user.sid)) {
+  if (
+    session.tokens.refreshToken === undefined ||
+    isRefreshTokenLoggedOut(session.tokens.refreshToken) ||
+    isSessionLoggedOut(session.user.sid)
+  ) {
     const cookies = clearSessionCookies({
       requestUrl: request.url,
       cookiePrefix: env.cookiePrefix,

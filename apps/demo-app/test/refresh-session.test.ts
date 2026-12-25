@@ -3,6 +3,7 @@ import type { AuthBaseClient, AuthBaseTokens, AuthBaseUserClaims } from '@authba
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  clearSessionLoggedOut,
   markSessionLoggedOut,
   refreshDemoSession,
   resetRefreshStateForTests,
@@ -153,11 +154,23 @@ describe('refreshDemoSession', () => {
       refreshToken: 'refresh-current',
       user: USER,
     });
-    markSessionLoggedOut(USER.sid);
+    markSessionLoggedOut(USER.sid, 'refresh-current');
 
     await expect(
       refreshDemoSession({ client, refreshToken: 'refresh-current', user: USER }),
     ).resolves.toEqual({ kind: 'invalid_grant' });
+    expect(refreshTokens).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows refresh after a fresh login clears the logout mark for the same sid', async () => {
+    const refreshTokens = vi.fn().mockResolvedValue(tokens('fresh'));
+    const client = clientStub({ refreshTokens });
+    markSessionLoggedOut(USER.sid, 'refresh-current');
+    clearSessionLoggedOut(USER.sid);
+
+    await expect(
+      refreshDemoSession({ client, refreshToken: 'refresh-new-login', user: USER }),
+    ).resolves.toMatchObject({ kind: 'ok' });
     expect(refreshTokens).toHaveBeenCalledTimes(1);
   });
 
