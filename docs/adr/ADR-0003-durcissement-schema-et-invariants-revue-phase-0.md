@@ -262,7 +262,9 @@ Ajouter :
   forme NFKC, et le schéma d'entrée du mot de passe refuse une chaîne mal formée. Le `clientId`
   public de l'audit et le curseur y sont déjà conformes à A8 et à A3.
 - Le [modèle de menaces](../security/threat-model.md) est révisé en conséquence : S-01, T-07, T-09,
-  I-03, I-05, I-10.
+  I-01, I-03, I-05, I-10, D-01 et le risque résiduel H10. La
+  [checklist](../security/security-review-checklist.md) reçoit les lignes C10, C11, V14, V15, les
+  sections « Coutures entre packages » et « Déploiement », et le statut « reporté ».
 - Ce qui n'a pas été vérifié : le schéma à travers une migration régénérée par `drizzle-kit` (les
   contraintes ont été essayées en SQL sur la migration de `e5df330`) ; PostgreSQL ailleurs qu'en
   version 16 ; les droits du rôle de production.
