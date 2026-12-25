@@ -563,7 +563,7 @@ describe('PG* environment variables', () => {
   ])('keeps PGDATABASE $database when $url omits the database', ({ url, database, target }) => {
     vi.stubEnv('PGDATABASE', database);
 
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const config = accepted(resolve(command, url, '--allow-remote'));
 
       expect(config.target).toBe(target);
@@ -576,7 +576,7 @@ describe('PG* environment variables', () => {
     vi.stubEnv('PGDATABASE', 'other');
     const url = `postgres://authbase:4711/${SECRET}@dbhost/authbase`;
 
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
 
       expect(message).toBe(
