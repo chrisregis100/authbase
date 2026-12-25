@@ -56,7 +56,9 @@ services:
 
   # Single-origin reverse proxy in front of apps/idp-api and apps/web, which run
   # on the host. Both are served from one origin so the IdP can set `__Host-`
-  # cookies.
+  # cookies. The TCP peer that the host apps observe is platform-dependent
+  # (SEC-16): discover it with `pnpm dev:infra:peer` instead of hard-coding a
+  # Compose subnet.
   caddy:
     image: caddy:2.11-alpine
     restart: unless-stopped

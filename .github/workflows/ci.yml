@@ -53,6 +53,19 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Install Caddy
+        env:
+          CADDY_VERSION: 2.11.4
+          CADDY_SHA256: 527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9
+        run: |
+          archive="caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/${archive}"
+          echo "${CADDY_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/caddy"
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${RUNNER_TEMP}/caddy" caddy
+          echo "${RUNNER_TEMP}/caddy" >> "${GITHUB_PATH}"
+
       - name: Test
         run: pnpm test
 

@@ -3,17 +3,25 @@
 # Routing mirrors the canonical production rules: the OIDC and API surface goes
 # to apps/idp-api, everything else to apps/web.
 #
-# reverse_proxy forwards request and response headers untouched (Host, Cookie,
-# Set-Cookie, Location, Authorization, Origin, Referer, X-CSRF-Token,
-# X-Request-Id), sets X-Forwarded-For / X-Forwarded-Proto / X-Forwarded-Host from
-# the real connection, and never caches. Keep it that way: no header rewriting,
-# no cache, no compression directives here.
+# SEC-16 / A30: Caddy is the only local entry point. It overwrites
+# X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host from the real
+# connection. Incoming client values are discarded because this process trusts
+# no proxy (`trusted_proxies static` with an empty list). apps/idp-api and
+# apps/web honor those headers only when the TCP peer is listed in
+# TRUSTED_PROXY_PEERS (see README.md and idp-api.env.example).
+#
+# reverse_proxy forwards request and response headers (Host, Cookie, Set-Cookie,
+# Location, Authorization, Origin, Referer, X-CSRF-Token, X-Request-Id), never
+# caches, and does not rewrite application headers.
 {
 	skip_install_trust
 
 	# Port 443/udp is not published, so HTTP/3 must not be advertised.
 	servers {
 		protocols h1 h2
+		# Empty static list: Caddy is the edge and must not honor client
+		# X-Forwarded-* (SEC-16). Do not add private_ranges here.
+		trusted_proxies static
 	}
 }
 

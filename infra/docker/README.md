@@ -8,6 +8,8 @@ pnpm dev:infra        # start everything and wait until all healthchecks pass
 pnpm dev:infra:logs   # follow logs
 pnpm dev:infra:down   # stop, keep data
 pnpm dev:infra:reset  # stop and delete volumes (database, Caddy CA)
+pnpm dev:infra:peer   # print the TCP peer apps/idp-api must trust, then exit (SEC-16)
+pnpm test:caddy       # Caddyfile, Compose and SEC-16 proxy invariants
 ```
 
 | Service    | Address on the host                                             | Development values                                                  |
@@ -35,21 +37,58 @@ pnpm test:integration  # integration tests, in a throwaway database on the same 
 ## Single origin
 
 Caddy serves `apps/idp-api` and `apps/web` from one origin so the IdP can set strict `__Host-`
-cookies.
+cookies. Caddy is the only local entry point (`DEC-02`, `SEC-16`).
 
 | Path                                                             | Upstream                                      |
 | :--------------------------------------------------------------- | :-------------------------------------------- |
 | `/.well-known/*`, `/oauth/*`, `/api/v1/*`, `/healthz`, `/readyz` | `apps/idp-api` on `host.docker.internal:4000` |
 | everything else                                                  | `apps/web` on `host.docker.internal:3000`     |
 
-Request and response headers pass through unchanged. Caddy overwrites `X-Forwarded-For`,
-`X-Forwarded-Proto` and `X-Forwarded-Host` with the values of the real connection and caches
-nothing. Until the apps are running, Caddy answers `502`.
+Request and response headers pass through unchanged (`Host`, `Cookie`, `Set-Cookie`, `Location`,
+`Authorization`, `Origin`, `Referer`, `X-CSRF-Token`, `X-Request-Id`). Caddy overwrites
+`X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` with the values of the real
+connection and caches nothing. It trusts no incoming proxy, so a client-supplied `X-Forwarded-*`
+header is discarded. Until the apps are running, Caddy answers `502`.
 
 The apps must listen on `0.0.0.0` (not only `127.0.0.1`) to be reachable from the Caddy container
-on Linux. Requests coming from the host reach the apps with the Docker gateway address in
-`X-Forwarded-For`. To point Caddy at other upstreams, set `IDP_API_UPSTREAM` and `WEB_UPSTREAM`
+on Linux. To point Caddy at other upstreams, set `IDP_API_UPSTREAM` and `WEB_UPSTREAM`
 (`host:port`) before starting the stack.
+
+## `TRUSTED_PROXY_PEERS` (`SEC-16`)
+
+`apps/idp-api` (and later `apps/web`) honor `X-Forwarded-*` only when the direct TCP peer belongs
+to `TRUSTED_PROXY_PEERS`. `TRUST_PROXY=true` without that list must fail closed. Local values for
+the host processes live in [`idp-api.env.example`](./idp-api.env.example).
+
+The address to trust is the TCP peer that the **host** process observes when Caddy connects to
+`:4000`. That value is platform-dependent:
+
+| Runtime             | Peer observed by `apps/idp-api` on the host                             |
+| :------------------ | :---------------------------------------------------------------------- |
+| Linux Docker Engine | Usually the Caddy container IP on the Compose network                   |
+| Docker Desktop      | A host-side Desktop address, not the container IP inside the Desktop VM |
+
+Do not copy a Compose subnet, the Compose gateway, or `127.0.0.1` into the list. The gateway is
+owned by the host, and loopback is how a local client reaches the app directly.
+
+Discover the peer after the stack is up and nothing else is bound to `:4000`:
+
+```sh
+pnpm dev:infra
+pnpm dev:infra:peer
+# in another terminal:
+curl -sS http://127.0.0.1:8080/healthz
+```
+
+`pnpm dev:infra:peer` prints the observed address, then exits so `apps/idp-api` can bind `:4000`. Set:
+
+```sh
+TRUST_PROXY=true
+TRUSTED_PROXY_PEERS=<printed-address>
+```
+
+Re-run the discovery after recreating the Compose network. Production peers are the TCP addresses
+of the deployed reverse proxy, never a Docker development value.
 
 ## HTTPS origin `https://auth.authbase.local`
 
