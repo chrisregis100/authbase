@@ -92,6 +92,15 @@ function readParameter(jwk: Record<string, unknown>, name: string, byteLength?: 
   return value;
 }
 
+function readRsaUnsignedInteger(jwk: Record<string, unknown>, name: string) {
+  const value = readParameter(jwk, name);
+  const bytes = Buffer.from(value, 'base64url');
+  if (bytes.byteLength === 0 || bytes[0] === 0) {
+    throw invalidSigningKey(`parameter "${name}" is not a minimally encoded unsigned integer`);
+  }
+  return { value, bytes };
+}
+
 /**
  * Returns the public JWK of a signing key, given its public or private JWK. The result is built
  * from the public parameters only, so no private parameter, known or not, can pass through.
@@ -108,11 +117,23 @@ export function toPublicSigningJwk(jwk: unknown): PublicSigningJwk {
     throw invalidSigningKey('"use" must be "sig"');
   }
   if (kty === 'RSA' && alg === 'RS256') {
-    const n = readParameter(jwk, 'n');
-    if (Buffer.from(n, 'base64url').byteLength < RSA_MIN_MODULUS_LENGTH_BYTES) {
+    const { value: n, bytes: modulus } = readRsaUnsignedInteger(jwk, 'n');
+    if (
+      modulus.byteLength < RSA_MIN_MODULUS_LENGTH_BYTES ||
+      (modulus.byteLength === RSA_MIN_MODULUS_LENGTH_BYTES && modulus.readUInt8(0) < 0x80)
+    ) {
       throw invalidSigningKey('RSA modulus is shorter than 2048 bits');
     }
-    return { kty, kid, alg, use: 'sig', n, e: readParameter(jwk, 'e') };
+    const { value: e, bytes: exponent } = readRsaUnsignedInteger(jwk, 'e');
+    const isExponentAtLeastThree = exponent.byteLength > 1 || exponent.readUInt8(0) >= 3;
+    const isExponentOdd = exponent.readUInt8(exponent.byteLength - 1) % 2 === 1;
+    const isExponentLessThanModulus =
+      exponent.byteLength < modulus.byteLength ||
+      (exponent.byteLength === modulus.byteLength && Buffer.compare(exponent, modulus) < 0);
+    if (!isExponentAtLeastThree || !isExponentOdd || !isExponentLessThanModulus) {
+      throw invalidSigningKey('RSA public exponent is invalid');
+    }
+    return { kty, kid, alg, use: 'sig', n, e };
   }
   if (kty === 'EC' && alg === 'ES256' && jwk.crv === 'P-256') {
     return {

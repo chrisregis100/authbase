@@ -202,8 +202,32 @@ describe('public JWK', () => {
       'a 1024-bit RSA modulus',
       () => ({ ...rsaKey.publicJwk, n: Buffer.alloc(128, 0xc3).toString('base64url') }),
     ],
+    [
+      'a 2047-bit RSA modulus',
+      () => ({
+        ...rsaKey.publicJwk,
+        n: Buffer.concat([Buffer.from([0x7f]), Buffer.alloc(255, 0xff)]).toString('base64url'),
+      }),
+    ],
+    [
+      'a zero-padded RSA modulus',
+      () => ({
+        ...rsaKey.publicJwk,
+        n: Buffer.concat([Buffer.alloc(128), Buffer.alloc(128, 0xc3)]).toString('base64url'),
+      }),
+    ],
     ['a modulus that is not base64url', () => ({ ...rsaKey.publicJwk, n: 'not base64url!' })],
     ['a numeric exponent', () => ({ ...rsaKey.publicJwk, e: 65537 })],
+    ['an RSA exponent of one', () => ({ ...rsaKey.publicJwk, e: 'AQ' })],
+    ['an even RSA exponent', () => ({ ...rsaKey.publicJwk, e: 'Ag' })],
+    ['a zero-padded RSA exponent', () => ({ ...rsaKey.publicJwk, e: 'AAEAAQ' })],
+    [
+      'an RSA exponent equal to the modulus',
+      () => {
+        const n = Buffer.concat([Buffer.from([0x80]), Buffer.alloc(255)]).toString('base64url');
+        return { ...rsaKey.publicJwk, n, e: n };
+      },
+    ],
   ])('refuses %s', (_label, input) => {
     const jwk: unknown = typeof input === 'function' ? input() : input;
 
