@@ -718,12 +718,53 @@ verrouillage, puis le résultat, puis le statut. Le verrouillage passe avant tou
 compte verrouillé dont le mot de passe est juste ne reçoit ni session, ni challenge MFA, ni
 `403 EMAIL_NOT_VERIFIED` sur la connexion d'interaction.
 
-**État évalué.** La suite dure plusieurs dizaines de millisecondes, et le verrouillage est
-maintenant évalué après elle. Il l'est sur l'état du compte à cet instant, pas sur la ligne lue
-avant les vérifications : l'incrément et la remise à zéro sont des écritures conditionnées à
-l'absence de verrouillage. Sinon, des tentatives lancées ensemble liraient toutes un compte non
-verrouillé, et une seule rafale porterait le compteur au-delà d'un seuil, jusqu'au verrouillage de
-60 min. Déduit ; la connexion n'est pas écrite.
+**Écritures.** La suite dure plusieurs dizaines de millisecondes, et le verrouillage est maintenant
+évalué après elle : l'état lu avant les vérifications ne vaut plus. L'issue d'une tentative est donc
+décidée par une écriture conditionnelle sur la ligne du compte, pas par une lecture suivie
+d'écritures.
+
+- **Échec** : une seule instruction, conditionnée à l'absence de verrouillage, incrémente le
+  compteur et écrit `locked_until` quand le nouveau compte atteint un seuil. Si elle ne modifie
+  aucune ligne, le compte était verrouillé : rien n'est écrit, et le motif journalisé est
+  `account_locked`.
+- **Réussite** : une seule instruction, conditionnée à ce que le compte soit alors `active` et non
+  verrouillé, remet le compteur à zéro et écrit le hash recalculé s'il y en a un. La session n'est
+  créée que si cette instruction a modifié la ligne, et dans la même transaction ; le challenge
+  MFA, qui est dans Redis, n'est créé qu'après elle. Si elle ne modifie aucune ligne, la réponse
+  est `401`.
+
+Ma première rédaction de cette révision (`062fcff`) disait seulement que l'incrément et la remise à
+zéro étaient « conditionnés à l'absence de verrouillage ». Deux remarques de relecture sur la PR #5
+ont montré que cela ne suffisait pas : tant que les tentatives d'une rafale sont en cours de
+vérification, aucune n'a encore écrit le verrouillage, et la condition reste vraie pour toutes ;
+et rien ne liait la création de la session à cette condition. Les deux sont fondées, et
+reproduites sur PostgreSQL 16.16 avec les tables `users` et `sessions` de la migration de
+`d4a0b6a`, une connexion par tentative.
+
+Vingt mots de passe faux qui s'achèvent ensemble sur un compte sans échec, vingt séries :
+
+| Écriture de l'échec                                                    | Compteur final | Verrouillage | `auth.account_locked` |
+| :--------------------------------------------------------------------- | :------------- | :----------- | :-------------------- |
+| Verrouillage évalué sur la ligne lue avant les vérifications           | 20             | 60 min       | 8 fois                |
+| Incrément conditionnel, verrouillage écrit par une seconde instruction | 7 à 19         | 5 à 60 min   | 1 à 7 fois            |
+| Une instruction conditionnelle qui incrémente et écrit le verrouillage | 5              | 5 min        | 1 fois                |
+
+Un bon mot de passe, pendant les vérifications duquel cinq échecs verrouillent le compte :
+
+| Écriture de la réussite                                                   | Session | État du compte ensuite            |
+| :------------------------------------------------------------------------ | :------ | :-------------------------------- |
+| Lecture du verrouillage, puis session et remise à zéro écrites séparément | Ouverte | Compteur à 0, verrouillage effacé |
+| Une instruction conditionnelle, la session dans sa transaction            | Refusée | Compteur à 5, verrouillé 5 min    |
+
+Avec les deux instructions retenues, un bon mot de passe et vingt faux lâchés ensemble, 200 séries :
+le compte finit toujours à 5 échecs, verrouillé 5 min, avec un seul événement `auth.account_locked` ;
+une session n'existe que dans les séries où la remise à zéro a été écrite avant le verrouillage (51
+à la dernière exécution ; ce nombre change d'une exécution à l'autre).
+
+Reproduit au niveau d'isolation par défaut, `READ COMMITTED`, où une instruction qui attend une
+ligne réévalue sa condition sur la version validée. À un niveau plus strict, PostgreSQL refuse
+l'écriture concurrente (`40001`) au lieu de la réévaluer, et la tentative doit être rejouée ; non
+essayé.
 
 ### Où `423` était déclaré
 
@@ -766,8 +807,12 @@ passe erroné ou compte `suspended`/`deleted` — message strictement identique)
 
 > **Erreurs** : `401 INVALID_CREDENTIALS` (email inconnu, mot de passe erroné, compte `suspended`/`deleted`, ou compte verrouillé quel que soit alors le mot de passe — même statut, mêmes en-têtes et même corps, `requestId` mis à part), `429 RATE_LIMITED`.
 
-**2. `FR-AUTH-05`.** Dans la première cellule, remplacer « En Phase 2, envoie une alerte email dès
-le premier verrouillage. » par :
+**2. `FR-AUTH-05`.** Dans la première cellule, remplacer « chaque échec d'authentification
+incrémente atomiquement `users.failed_login_attempts`. » par :
+
+> chaque échec d'authentification incrémente `users.failed_login_attempts` par une instruction unique, conditionnée à l'absence de verrouillage, qui écrit aussi `locked_until` quand le nouveau compte atteint un seuil.
+
+et « En Phase 2, envoie une alerte email dès le premier verrouillage. » par :
 
 > En Phase 2, envoie une alerte email dès le premier verrouillage, hors du traitement de la requête : la réponse ne l'attend pas.
 
@@ -775,7 +820,7 @@ Remplacer toute la seconde cellule (« Pendant `locked_until > now()`, toute ten
 retourne `423 ACCOUNT_LOCKED` sans re-vérifier le hash (évite l'épuisement CPU). Un reset password
 réussi ou une connexion réussie après expiration remet le compteur à `0`. ») par :
 
-> Pendant `locked_until > now()`, toute tentative de connexion sur le compte exécute la suite de vérifications de `SEC-03`, puis échoue avec `401 INVALID_CREDENTIALS`, que le mot de passe soit juste ou faux : la réponse est celle d'un email inconnu, sans `retryAfterSec` ni en-tête `Retry-After`. Le résultat de la vérification n'est pas utilisé : la tentative n'incrémente pas `failed_login_attempts`, ne modifie pas `locked_until`, ne recalcule pas le hash, ne crée ni session ni challenge MFA, et journalise `auth.login_failed` avec `reason: "account_locked"`. Le verrouillage est évalué après la suite, sur l'état du compte à cet instant et non sur celui lu avant les vérifications. Aucune réponse de `login` ne dit qu'un compte est verrouillé, ni pour combien de temps. Un reset password réussi ou une connexion réussie après expiration remet le compteur à `0`.
+> Pendant `locked_until > now()`, toute tentative de connexion sur le compte exécute la suite de vérifications de `SEC-03`, puis échoue avec `401 INVALID_CREDENTIALS`, que le mot de passe soit juste ou faux : la réponse est celle d'un email inconnu, sans `retryAfterSec` ni en-tête `Retry-After`. Le résultat de la vérification n'est pas utilisé : la tentative n'incrémente pas `failed_login_attempts`, ne modifie pas `locked_until`, ne recalcule pas le hash, ne crée ni session ni challenge MFA, et journalise `auth.login_failed` avec `reason: "account_locked"`. Le verrouillage est évalué après la suite, par l'écriture qui décide de l'issue et non sur l'état lu avant les vérifications : pour un échec, l'incrément conditionnel ; pour une réussite, une remise à zéro conditionnée à ce que le compte soit alors `active` et non verrouillé. Si cette écriture ne modifie aucune ligne, la réponse est `401 INVALID_CREDENTIALS` ; ni session ni challenge MFA n'est créé sans elle, la session l'est dans sa transaction, et le hash recalculé n'est écrit que par elle. Aucune réponse de `login` ne dit qu'un compte est verrouillé, ni pour combien de temps. Un reset password réussi ou une connexion réussie après expiration remet le compteur à `0`.
 
 **3. Section 3.4, étape 3.** Ajouter, en première puce sous « Soumission Login » :
 
@@ -840,33 +885,35 @@ branche.
 - `README.md` (la ligne qui cite « `retryAfterSec` for a locked account ») et `openapi.json`,
   régénéré.
 - Tests : ceux d'`errors.test.ts` et d'`endpoints.test.ts` qui citent `ACCOUNT_LOCKED`, celui
-  d'`audit.test.ts` qui fixe la liste des motifs, et V3g ci-dessous.
+  d'`audit.test.ts` qui fixe la liste des motifs, et V3h ci-dessous.
 
 ### Tests que l'implémentation doit avoir
 
 V1f remplace le V1f de la révision précédente. Les autres portent le numéro de la ligne V3 de la
 checklist.
 
-| #   | Cas                                                                                                                                                                                                                                             |
-| :-- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| V1f | Compte verrouillé : la suite des vérifications est celle de V1a, avec un mot de passe faux comme avec le bon, que le compte soit actif ou `suspended`                                                                                           |
-| V3a | Réponse : pour un compte verrouillé, avec un mot de passe faux puis avec le bon, le statut, les en-têtes et le corps (`requestId` mis à part) sont ceux d'un email inconnu ; ni `retryAfterSec`, ni `Retry-After`, ni cookie de session         |
-| V3b | État : une tentative pendant le verrouillage ne change ni `failed_login_attempts`, ni `locked_until`, ni `password_hash` ; aucune session, aucun challenge MFA ; une entrée `auth.login_failed` de motif `account_locked`                       |
-| V3c | Six mots de passe faux de suite sur un email avec compte, puis sur un email sans compte : les deux séries de réponses sont identiques ; `auth.account_locked` est émis une fois, à la cinquième tentative                                       |
-| V3d | À l'expiration : le bon mot de passe ouvre la session et remet le compteur à zéro ; un mot de passe faux reprend le compte des échecs où il s'était arrêté (6 après un verrouillage à 5) ; les seuils 10 et 15 sont inchangés                   |
-| V3e | Les deux routes de connexion ; sur celle de l'interaction, un compte verrouillé dont l'email n'est pas vérifié, avec le bon mot de passe, reçoit `401` et non `403 EMAIL_NOT_VERIFIED`, et aucune session n'est posée                           |
-| V3f | Tentatives simultanées avec un mot de passe faux sur un compte sans échec : le compteur s'arrête au seuil (5), `auth.account_locked` est émis une fois ; une tentative avec le bon mot de passe qui s'achève après le verrouillage reçoit `401` |
-| V3g | `@authbase/contracts` : `ACCOUNT_LOCKED` n'est plus un code du catalogue, aucun endpoint ne déclare le statut `423`, et `account_locked` est un motif accepté d'`auth.login_failed`                                                             |
+| #   | Cas                                                                                                                                                                                                                                                                                                                        |
+| :-- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V1f | Compte verrouillé : la suite des vérifications est celle de V1a, avec un mot de passe faux comme avec le bon, que le compte soit actif ou `suspended`                                                                                                                                                                      |
+| V3a | Réponse : pour un compte verrouillé, avec un mot de passe faux puis avec le bon, le statut, les en-têtes et le corps (`requestId` mis à part) sont ceux d'un email inconnu ; ni `retryAfterSec`, ni `Retry-After`, ni cookie de session                                                                                    |
+| V3b | État : une tentative pendant le verrouillage ne change ni `failed_login_attempts`, ni `locked_until`, ni `password_hash` ; aucune session, aucun challenge MFA ; une entrée `auth.login_failed` de motif `account_locked`                                                                                                  |
+| V3c | Six mots de passe faux de suite sur un email avec compte, puis sur un email sans compte : les deux séries de réponses sont identiques ; `auth.account_locked` est émis une fois, à la cinquième tentative                                                                                                                  |
+| V3d | À l'expiration : le bon mot de passe ouvre la session et remet le compteur à zéro ; un mot de passe faux reprend le compte des échecs où il s'était arrêté (6 après un verrouillage à 5) ; les seuils 10 et 15 sont inchangés                                                                                              |
+| V3e | Les deux routes de connexion ; sur celle de l'interaction, un compte verrouillé dont l'email n'est pas vérifié, avec le bon mot de passe, reçoit `401` et non `403 EMAIL_NOT_VERIFIED`, et aucune session n'est posée                                                                                                      |
+| V3f | Vingt tentatives simultanées avec un mot de passe faux sur un compte sans échec : le compteur finit à 5, le compte est verrouillé 5 min, `auth.account_locked` est émis une fois                                                                                                                                           |
+| V3g | Bon mot de passe sur un compte qu'une rafale d'échecs verrouille pendant ses vérifications : `401`, ni session ni challenge MFA, compteur et verrouillage intacts. Lâché avec la rafale : une session n'existe que si la remise à zéro a été écrite avant le verrouillage, et le compte finit verrouillé dans les deux cas |
+| V3h | `@authbase/contracts` : `ACCOUNT_LOCKED` n'est plus un code du catalogue, aucun endpoint ne déclare le statut `423`, et `account_locked` est un motif accepté d'`auth.login_failed`                                                                                                                                        |
 
 ### Ce que la décision coûte, et ce qu'elle ne ferme pas
 
-| Limite                                                                                                                                                                                                                                                   | Nature                                                                                                                                                                                |
-| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Le titulaire d'un compte verrouillé saisit le bon mot de passe et lit « identifiants invalides », sans savoir pourquoi ni pour combien de temps. Jusqu'à la Phase 2, aucun message ne le lui dit                                                         | Conséquence de la décision, assumée par son propriétaire. La réinitialisation du mot de passe lève le verrouillage (`FR-AUTH-07`), et le lien « Mot de passe oublié » est sur l'écran |
-| Le verrouillage volontaire du compte d'un tiers (D-02) devient invisible pour sa victime : au-delà de 15 échecs, une tentative par heure, à l'expiration, suffit à reverrouiller le compte pour 60 min, et la victime n'y voit que des échecs ordinaires | Aggravé par la décision, en Phase 1 surtout. Même sortie : la réinitialisation remet le compteur à zéro                                                                               |
-| Ce qui entoure les vérifications diffère encore : l'écriture du compteur n'a lieu que pour un compte existant et non verrouillé ; la tentative qui franchit un seuil écrit en plus `locked_until` et `auth.account_locked`                               | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1, avec la limite de même nature de la révision précédente                                                             |
-| Un essai juste fait pendant le verrouillage est perdu pour celui qui le fait, attaquant compris : rien ne lui dit que le mot de passe était le bon                                                                                                       | Voulu                                                                                                                                                                                 |
-| Un challenge MFA émis avant le verrouillage reste utilisable pendant sa durée de vie (300 s)                                                                                                                                                             | Inchangé ; le mot de passe avait été vérifié avant le verrouillage. Hors de cet amendement                                                                                            |
+| Limite                                                                                                                                                                                                                                                   | Nature                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Le titulaire d'un compte verrouillé saisit le bon mot de passe et lit « identifiants invalides », sans savoir pourquoi ni pour combien de temps. Jusqu'à la Phase 2, aucun message ne le lui dit                                                         | Conséquence de la décision, assumée par son propriétaire. La réinitialisation du mot de passe lève le verrouillage (`FR-AUTH-07`), et le lien « Mot de passe oublié » est sur l'écran                                                                                                                                                                                                                                                                                                                                         |
+| Le verrouillage volontaire du compte d'un tiers (D-02) devient invisible pour sa victime : au-delà de 15 échecs, une tentative par heure, à l'expiration, suffit à reverrouiller le compte pour 60 min, et la victime n'y voit que des échecs ordinaires | Aggravé par la décision, en Phase 1 surtout. Même sortie : la réinitialisation remet le compteur à zéro                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Ce qui entoure les vérifications diffère encore : l'écriture du compteur n'a lieu que pour un compte existant et non verrouillé ; la tentative qui franchit un seuil écrit en plus `locked_until` et `auth.account_locked`                               | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1, avec la limite de même nature de la révision précédente                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Un essai juste fait pendant le verrouillage est perdu pour celui qui le fait, attaquant compris : rien ne lui dit que le mot de passe était le bon                                                                                                       | Voulu                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Un challenge MFA émis avant le verrouillage reste utilisable pendant sa durée de vie (300 s)                                                                                                                                                             | Inchangé ; le mot de passe avait été vérifié avant le verrouillage. Hors de cet amendement                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Constat voisin, hors de cet amendement : une connexion en cours de vérification avec l'ancien mot de passe, qui s'achève après une réinitialisation ou un changement de mot de passe                                                                     | Reproduit sur PostgreSQL avec l'instruction de réussite de cette révision : la session est ouverte, alors que `FR-AUTH-07` vient de révoquer les autres ; et si le hash est recalculé (A25), l'instruction écrit le hash de l'ancien mot de passe par-dessus le nouveau, ce qui annule la réinitialisation. Une condition de plus dans la même instruction, `password_hash` égal au hash vérifié, refuse les deux (reproduit). Non écrit dans A26, qui porte sur le verrouillage : à décider, ce serait un amendement de plus |
 
 Deux suites possibles, que cet amendement ne prend pas parce qu'elles déplacent le périmètre d'une
 phase ou le texte d'un écran :
@@ -888,12 +935,17 @@ sur un compte à chaque coût, compte verrouillé avec un mot de passe faux puis
 verrouillé dont le hash est à l'autre coût, compte `suspended`, compte verrouillé et `suspended`)
 donnent une seule réponse et une seule suite, `19456+65536` ; les deux séries de six réponses sont identiques ; une
 tentative pendant le verrouillage ne change ni le compteur ni `locked_until` ; à l'expiration, le
-bon mot de passe ouvre la session et remet le compteur à zéro. Le modèle est séquentiel : les
-tentatives simultanées (V3f) ne sont pas exécutées.
+bon mot de passe ouvre la session et remet le compteur à zéro. Le modèle est séquentiel.
 
-Non vérifié : tout ce qui tient au service de connexion, qui n'existe pas. Le modèle est le mien :
-il montre que le texte s'implémente avec ce que `@authbase/crypto` exporte et qu'il ne se contredit
-pas, pas qu'une implémentation le respecte. Les durées de ce modèle ne sont pas exploitables au-delà
+Exécuté aussi, sur PostgreSQL 16.16 et les tables de la migration de `d4a0b6a` : les écritures de
+la rubrique « Écritures », sous des tentatives simultanées. Les vérifications Argon2id y sont
+remplacées par une barrière que toutes les tentatives attendent avant d'écrire.
+
+Non vérifié : tout ce qui tient au service de connexion, qui n'existe pas. Le modèle et les
+instructions SQL sont les miens :
+ils montrent que le texte s'implémente avec ce que `@authbase/crypto` et PostgreSQL offrent et qu'il
+ne se contredit pas, pas qu'une implémentation le respecte. Le challenge MFA, qui vit dans Redis,
+n'a pas été essayé. Les durées de ce modèle ne sont pas exploitables au-delà
 de l'écart entre 0 et 50 ms : la machine de revue était bruyante (médianes dispersées de 6 à 19 ms
 selon la série, sur quatre séries, sans ordre stable entre les cas). L'écart dû aux écritures en base n'est pas
 mesuré.
