@@ -8,6 +8,7 @@ pnpm dev:infra        # start everything and wait until all healthchecks pass
 pnpm dev:infra:logs   # follow logs
 pnpm dev:infra:down   # stop, keep data
 pnpm dev:infra:reset  # stop and delete volumes (database, Caddy CA)
+pnpm test:caddy       # Caddyfile, Compose and SEC-16 proxy invariants
 ```
 
 | Service    | Address on the host                                             | Development values                                                  |
@@ -35,21 +36,42 @@ pnpm test:integration  # integration tests, in a throwaway database on the same 
 ## Single origin
 
 Caddy serves `apps/idp-api` and `apps/web` from one origin so the IdP can set strict `__Host-`
-cookies.
+cookies. Caddy is the only local entry point (`DEC-02`, `SEC-16`).
 
 | Path                                                             | Upstream                                      |
 | :--------------------------------------------------------------- | :-------------------------------------------- |
 | `/.well-known/*`, `/oauth/*`, `/api/v1/*`, `/healthz`, `/readyz` | `apps/idp-api` on `host.docker.internal:4000` |
 | everything else                                                  | `apps/web` on `host.docker.internal:3000`     |
 
-Request and response headers pass through unchanged. Caddy overwrites `X-Forwarded-For`,
-`X-Forwarded-Proto` and `X-Forwarded-Host` with the values of the real connection and caches
-nothing. Until the apps are running, Caddy answers `502`.
+Request and response headers pass through unchanged (`Host`, `Cookie`, `Set-Cookie`, `Location`,
+`Authorization`, `Origin`, `Referer`, `X-CSRF-Token`, `X-Request-Id`). Caddy overwrites
+`X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` with the values of the real
+connection and caches nothing. It trusts no incoming proxy, so a client-supplied `X-Forwarded-*`
+header is discarded. Until the apps are running, Caddy answers `502`.
 
 The apps must listen on `0.0.0.0` (not only `127.0.0.1`) to be reachable from the Caddy container
-on Linux. Requests coming from the host reach the apps with the Docker gateway address in
-`X-Forwarded-For`. To point Caddy at other upstreams, set `IDP_API_UPSTREAM` and `WEB_UPSTREAM`
+on Linux. To point Caddy at other upstreams, set `IDP_API_UPSTREAM` and `WEB_UPSTREAM`
 (`host:port`) before starting the stack.
+
+## `TRUSTED_PROXY_PEERS` (`SEC-16`)
+
+`apps/idp-api` (and later `apps/web`) honor `X-Forwarded-*` only when the direct TCP peer belongs
+to `TRUSTED_PROXY_PEERS`. `TRUST_PROXY=true` without that list must fail closed. Local values for
+the host processes live in [`idp-api.env.example`](./idp-api.env.example):
+
+```sh
+TRUST_PROXY=true
+TRUSTED_PROXY_PEERS=172.28.80.10,172.28.80.1
+```
+
+| Address        | Role                                                                                         |
+| :------------- | :------------------------------------------------------------------------------------------- |
+| `172.28.80.10` | Pinned Caddy container on the Compose `proxy` network (`172.28.80.0/24`)                     |
+| `172.28.80.1`  | Compose gateway; Docker Desktop may present this address after NAT when Caddy joins the host |
+
+Do not list `127.0.0.1` for this Compose topology: a direct client on loopback must stay
+untrusted, otherwise a spoofed `X-Forwarded-For` would be accepted. Production peers are the TCP
+addresses of the deployed reverse proxy, never these Docker development values.
 
 ## HTTPS origin `https://auth.authbase.local`
 

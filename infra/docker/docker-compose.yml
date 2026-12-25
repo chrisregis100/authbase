@@ -56,7 +56,8 @@ services:
 
   # Single-origin reverse proxy in front of apps/idp-api and apps/web, which run
   # on the host. Both are served from one origin so the IdP can set `__Host-`
-  # cookies.
+  # cookies. Caddy is pinned on the proxy network so apps/idp-api can list a
+  # stable TCP peer in TRUSTED_PROXY_PEERS (SEC-16).
   caddy:
     image: caddy:2.11-alpine
     restart: unless-stopped
@@ -72,11 +73,21 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    networks:
+      proxy:
+        ipv4_address: 172.28.80.10
     healthcheck:
       test: ['CMD', 'wget', '--quiet', '--spider', 'http://127.0.0.1:2019/config/']
       interval: 5s
       timeout: 3s
       retries: 10
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.28.80.0/24
+          gateway: 172.28.80.1
 
 volumes:
   postgres-data:
