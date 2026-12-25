@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import { useDatabase } from './support/harness.js';
 
-// Transcription of specification section 5.2, read back from the PostgreSQL
-// catalog of a freshly migrated database. A difference here means the
-// migrations no longer implement the specification.
+// Transcription of specification section 5.2, as amended by sections 4.1 and 6
+// of the Phase 0 security review, read back from the PostgreSQL catalog of a
+// freshly migrated database. A difference here means the migrations no longer
+// implement the specification.
 
 interface TableSpec {
   /** `name type [NOT NULL] [DEFAULT expression]`, in specification order. */
@@ -14,7 +15,7 @@ interface TableSpec {
   indexes: string[];
   /** PRIMARY KEY, UNIQUE and FOREIGN KEY constraints. */
   keys: string[];
-  /** Names of the CHECK constraints; constraints.test.ts proves what each one refuses. */
+  /** Names of the CHECK constraints; the other test files prove what each one refuses. */
   checks: string[];
 }
 
@@ -199,8 +200,10 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
       'FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE SET NULL',
     ],
-    // Beyond the literal text of 5.2: see the note in src/schema/refresh-tokens.ts.
-    checks: ['refresh_tokens_revoked_reason_check'],
+    checks: [
+      // Beyond the literal text of 5.2: see the note in src/schema/refresh-tokens.ts.
+      'refresh_tokens_revoked_reason_check',
+    ],
   },
 
   consents: {
@@ -244,7 +247,11 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'CREATE INDEX signing_keys_status_idx ON public.signing_keys USING btree (status)',
     ],
     keys: ['PRIMARY KEY (id)', 'UNIQUE (kid)'],
-    checks: ['signing_keys_algorithm_check', 'signing_keys_status_check'],
+    checks: [
+      'signing_keys_algorithm_check',
+      'signing_keys_public_jwk_check',
+      'signing_keys_status_check',
+    ],
   },
 
   audit_logs: {

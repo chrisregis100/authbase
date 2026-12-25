@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 import {
   auditLogs,
@@ -37,18 +37,49 @@ import type {
   VerificationToken,
 } from '../../../src/index.js';
 
-// Every value below is a placeholder with the right shape: these tests exercise
-// the database, not the hashing or encryption that produces the real values.
+import {
+  SEALED_EC_V1,
+  EC_PUBLIC_JWK,
+  PASSWORD_HASH,
+  SEALED_RSA_V1,
+  RSA_PUBLIC_JWK,
+} from './crypto-samples.js';
+
+// The database refuses values that do not have the form @authbase/crypto
+// produces. This package does not depend on that one, so the values below are
+// either recorded output of it (`crypto-samples.ts`) or, where each row needs
+// its own, computed here the way it computes them.
 
 let sequence = 0;
 
-function unique(prefix: string): string {
+function unique(prefix: string, width = 0): string {
   sequence += 1;
-  return `${prefix}${sequence}`;
+  return `${prefix}${String(sequence).padStart(width, '0')}`;
 }
 
-export function hexDigest(): string {
-  return randomBytes(32).toString('hex');
+/** Same form as `generateOpaqueToken()`: 32 random bytes in unpadded base64url. */
+export function opaqueToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** Same computation as `hashOpaqueToken()`: SHA-256 of the token, in hexadecimal. */
+export function hexDigest(token: string = opaqueToken()): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+/** Same computation as `hashClientSecret()`: HMAC-SHA-256 under a pepper, in hexadecimal. */
+export function clientSecretDigest(): string {
+  return createHmac('sha256', randomBytes(32)).update(opaqueToken(), 'utf8').digest('hex');
+}
+
+/** Same computation as `computeS256CodeChallenge()` (RFC 7636, section 4.2). */
+export function codeChallenge(): string {
+  return createHash('sha256').update(opaqueToken(), 'ascii').digest('base64url');
+}
+
+/** Same form as `generateClientId()`. */
+export function publicClientId(): string {
+  return unique('ab_cli_', 24);
 }
 
 export function inOneHour(): Date {
@@ -66,7 +97,7 @@ function single<Row>(rows: Row[]): Row {
 export function userValues(overrides: Partial<NewUser> = {}): NewUser {
   return {
     email: `${unique('user')}@example.test`,
-    passwordHash: '$argon2id$placeholder',
+    passwordHash: PASSWORD_HASH,
     name: 'Test User',
     ...overrides,
   };
@@ -116,8 +147,8 @@ export async function insertVerificationToken(
 
 export function clientValues(overrides: Partial<NewOAuthClient> = {}): NewOAuthClient {
   return {
-    clientId: unique('ab_cli_test'),
-    clientSecretHash: 'hmac-placeholder',
+    clientId: publicClientId(),
+    clientSecretHash: clientSecretDigest(),
     name: 'Test Client',
     clientType: 'confidential',
     redirectUris: ['https://rp.example.test/callback'],
@@ -143,7 +174,7 @@ export function authorizationCodeValues(
     codeHash: hexDigest(),
     redirectUri: 'https://rp.example.test/callback',
     scope: 'openid',
-    codeChallenge: 'pkce-challenge-placeholder',
+    codeChallenge: codeChallenge(),
     expiresAt: inOneHour(),
     ...overrides,
   };
@@ -205,13 +236,27 @@ export async function insertConsent(
   return single(await db.insert(consents).values(consentValues(parents, overrides)).returning());
 }
 
+/**
+ * A key of the requested algorithm whose `public_jwk` names the `kid` of the
+ * row, as the database requires. The envelope is the recorded one: it has the
+ * real form but was sealed for the `kid` of the sample, which the database
+ * cannot tell.
+ */
 export function signingKeyValues(overrides: Partial<NewSigningKey> = {}): NewSigningKey {
-  return {
-    kid: unique('ab_k_test_'),
-    publicJwk: { kty: 'RSA', n: 'modulus-placeholder', e: 'AQAB' },
-    privateKeyEncrypted: 'envelope-placeholder',
-    ...overrides,
-  };
+  const kid = overrides.kid ?? unique('ab_k_20261225_', 12);
+  const sample =
+    overrides.algorithm === 'ES256'
+      ? {
+          algorithm: 'ES256' as const,
+          publicJwk: { ...EC_PUBLIC_JWK, kid },
+          privateKeyEncrypted: SEALED_EC_V1,
+        }
+      : {
+          algorithm: 'RS256' as const,
+          publicJwk: { ...RSA_PUBLIC_JWK, kid },
+          privateKeyEncrypted: SEALED_RSA_V1,
+        };
+  return { kid, ...sample, ...overrides };
 }
 
 export async function insertSigningKey(

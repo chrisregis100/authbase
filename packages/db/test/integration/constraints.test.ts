@@ -19,6 +19,7 @@ import {
 } from '../../src/index.js';
 
 import {
+  clientSecretDigest,
   hexDigest,
   insertAuditLog,
   insertAuthorizationCode,
@@ -186,7 +187,7 @@ describe('oauth_clients', () => {
 
   it('refuses a public client with a secret hash', async () => {
     await expectViolation(
-      insertClient(db, { clientType: 'public', clientSecretHash: 'hmac-placeholder' }),
+      insertClient(db, { clientType: 'public', clientSecretHash: clientSecretDigest() }),
       'check',
       'oauth_clients_secret_matches_type_check',
     );

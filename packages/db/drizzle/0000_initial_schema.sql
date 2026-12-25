@@ -142,6 +142,7 @@ CREATE TABLE "signing_keys" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "signing_keys_kid_unique" UNIQUE("kid"),
 	CONSTRAINT "signing_keys_algorithm_check" CHECK ("signing_keys"."algorithm" IN ('RS256', 'ES256')),
+	CONSTRAINT "signing_keys_public_jwk_check" CHECK (jsonb_typeof("signing_keys"."public_jwk") = 'object' AND "signing_keys"."public_jwk" - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND ("signing_keys"."public_jwk"->>'kid') IS NOT DISTINCT FROM "signing_keys"."kid" AND ("signing_keys"."public_jwk"->>'alg') IS NOT DISTINCT FROM "signing_keys"."algorithm"),
 	CONSTRAINT "signing_keys_status_check" CHECK ("signing_keys"."status" IN ('next', 'active', 'verify_only', 'revoked'))
 );
 --> statement-breakpoint

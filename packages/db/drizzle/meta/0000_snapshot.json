@@ -1,5 +1,5 @@
 {
-  "id": "f3c5ce13-6e66-4ef2-ad24-6606e9ad8480",
+  "id": "e5a84496-0612-4779-b43c-42140a5cb431",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1257,6 +1257,10 @@
         "signing_keys_algorithm_check": {
           "name": "signing_keys_algorithm_check",
           "value": "\"signing_keys\".\"algorithm\" IN ('RS256', 'ES256')"
+        },
+        "signing_keys_public_jwk_check": {
+          "name": "signing_keys_public_jwk_check",
+          "value": "jsonb_typeof(\"signing_keys\".\"public_jwk\") = 'object' AND \"signing_keys\".\"public_jwk\" - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND (\"signing_keys\".\"public_jwk\"->>'kid') IS NOT DISTINCT FROM \"signing_keys\".\"kid\" AND (\"signing_keys\".\"public_jwk\"->>'alg') IS NOT DISTINCT FROM \"signing_keys\".\"algorithm\""
         },
         "signing_keys_status_check": {
           "name": "signing_keys_status_check",

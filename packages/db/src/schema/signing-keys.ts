@@ -18,7 +18,48 @@ export type SigningKeyAlgorithm = (typeof SIGNING_KEY_ALGORITHMS)[number];
 export const SIGNING_KEY_STATUSES = ['next', 'active', 'verify_only', 'revoked'] as const;
 export type SigningKeyStatus = (typeof SIGNING_KEY_STATUSES)[number];
 
-export type PublicJwk = Record<string, unknown>;
+/**
+ * Members that only a private or symmetric JWK carries. Typing them `never`
+ * makes such a JWK unassignable to `public_jwk`: without it, structural typing
+ * accepts a private JWK wherever a public one is expected, since it has every
+ * member of the public one.
+ */
+interface NoPrivateJwkMembers {
+  readonly d?: never;
+  readonly p?: never;
+  readonly q?: never;
+  readonly dp?: never;
+  readonly dq?: never;
+  readonly qi?: never;
+  readonly oth?: never;
+  readonly k?: never;
+}
+
+export interface RsaPublicJwk extends NoPrivateJwkMembers {
+  readonly kty: 'RSA';
+  readonly kid: string;
+  readonly alg: 'RS256';
+  readonly use: 'sig';
+  readonly n: string;
+  readonly e: string;
+}
+
+export interface EcPublicJwk extends NoPrivateJwkMembers {
+  readonly kty: 'EC';
+  readonly kid: string;
+  readonly alg: 'ES256';
+  readonly use: 'sig';
+  readonly crv: 'P-256';
+  readonly x: string;
+  readonly y: string;
+}
+
+/**
+ * Value of `signing_keys.public_jwk`. Closed on purpose, with no index
+ * signature: it has the members of `PublicSigningJwk` of `@authbase/crypto`,
+ * whose values it accepts without this package depending on that one.
+ */
+export type PublicJwk = RsaPublicJwk | EcPublicJwk;
 
 // Specification 5.2, table 8.
 export const signingKeys = pgTable(
@@ -43,6 +84,14 @@ export const signingKeys = pgTable(
       .where(sql`${table.status} = 'active'`),
     index('signing_keys_status_idx').on(table.status),
     check('signing_keys_algorithm_check', isOneOf(table.algorithm, SIGNING_KEY_ALGORITHMS)),
+    // An allowlist, not a denylist of private members: a denylist only looks at
+    // the top-level keys of an object, so it accepts a private JWK stored as a
+    // JSON string or inside an array. `IS NOT DISTINCT FROM` rather than `=`:
+    // a missing member yields NULL, which `=` would let through.
+    check(
+      'signing_keys_public_jwk_check',
+      sql`jsonb_typeof(${table.publicJwk}) = 'object' AND ${table.publicJwk} - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND (${table.publicJwk}->>'kid') IS NOT DISTINCT FROM ${table.kid} AND (${table.publicJwk}->>'alg') IS NOT DISTINCT FROM ${table.algorithm}`,
+    ),
     check('signing_keys_status_check', isOneOf(table.status, SIGNING_KEY_STATUSES)),
   ],
 );

@@ -7,6 +7,7 @@ import { resolveCliConfig } from '../../src/cli-config.js';
 import { runMigrations } from '../../src/index.js';
 import { applyMigrations, resetDatabase } from '../../src/migrate.js';
 
+import { PASSWORD_HASH } from './support/crypto-samples.js';
 import { createTestDatabase } from './support/test-database.js';
 import type { TestDatabase } from './support/test-database.js';
 
@@ -118,7 +119,7 @@ describe('migrations on an empty database', () => {
     await query(
       database.url,
       `INSERT INTO users (id, email, password_hash, name)
-       VALUES ('0193e0f0-0000-7000-8000-000000000001', 'reset@example.test', 'placeholder', 'Reset');
+       VALUES ('0193e0f0-0000-7000-8000-000000000001', 'reset@example.test', '${PASSWORD_HASH}', 'Reset');
        CREATE TABLE leftover (id integer)`,
     );
 
