@@ -860,13 +860,13 @@ checklist.
 
 ### Ce que la décision coûte, et ce qu'elle ne ferme pas
 
-| Limite                                                                                                                                                                                                                             | Nature                                                                                                                                                                                |
-| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Le titulaire d'un compte verrouillé saisit le bon mot de passe et lit « identifiants invalides », sans savoir pourquoi ni pour combien de temps. Jusqu'à la Phase 2, aucun message ne le lui dit                                   | Conséquence de la décision, assumée par son propriétaire. La réinitialisation du mot de passe lève le verrouillage (`FR-AUTH-07`), et le lien « Mot de passe oublié » est sur l'écran |
-| Le verrouillage volontaire du compte d'un tiers (D-02) devient invisible pour sa victime : au-delà de 15 échecs, une tentative par heure suffit à maintenir le compte verrouillé, et la victime n'y voit que des échecs ordinaires | Aggravé par la décision, en Phase 1 surtout. Même sortie : la réinitialisation remet le compteur à zéro                                                                               |
-| Ce qui entoure les vérifications diffère encore : l'écriture du compteur n'a lieu que pour un compte existant et non verrouillé ; la tentative qui franchit un seuil écrit en plus `locked_until` et `auth.account_locked`         | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1, avec la limite de même nature de la révision précédente                                                             |
-| Un essai juste fait pendant le verrouillage est perdu pour celui qui le fait, attaquant compris : rien ne lui dit que le mot de passe était le bon                                                                                 | Voulu                                                                                                                                                                                 |
-| Un challenge MFA émis avant le verrouillage reste utilisable pendant sa durée de vie (300 s)                                                                                                                                       | Inchangé ; le mot de passe avait été vérifié avant le verrouillage. Hors de cet amendement                                                                                            |
+| Limite                                                                                                                                                                                                                                                   | Nature                                                                                                                                                                                |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Le titulaire d'un compte verrouillé saisit le bon mot de passe et lit « identifiants invalides », sans savoir pourquoi ni pour combien de temps. Jusqu'à la Phase 2, aucun message ne le lui dit                                                         | Conséquence de la décision, assumée par son propriétaire. La réinitialisation du mot de passe lève le verrouillage (`FR-AUTH-07`), et le lien « Mot de passe oublié » est sur l'écran |
+| Le verrouillage volontaire du compte d'un tiers (D-02) devient invisible pour sa victime : au-delà de 15 échecs, une tentative par heure, à l'expiration, suffit à reverrouiller le compte pour 60 min, et la victime n'y voit que des échecs ordinaires | Aggravé par la décision, en Phase 1 surtout. Même sortie : la réinitialisation remet le compteur à zéro                                                                               |
+| Ce qui entoure les vérifications diffère encore : l'écriture du compteur n'a lieu que pour un compte existant et non verrouillé ; la tentative qui franchit un seuil écrit en plus `locked_until` et `auth.account_locked`                               | Non mesuré : la connexion n'est pas écrite. À mesurer en Phase 1, avec la limite de même nature de la révision précédente                                                             |
+| Un essai juste fait pendant le verrouillage est perdu pour celui qui le fait, attaquant compris : rien ne lui dit que le mot de passe était le bon                                                                                                       | Voulu                                                                                                                                                                                 |
+| Un challenge MFA émis avant le verrouillage reste utilisable pendant sa durée de vie (300 s)                                                                                                                                                             | Inchangé ; le mot de passe avait été vérifié avant le verrouillage. Hors de cet amendement                                                                                            |
 
 Deux suites possibles, que cet amendement ne prend pas parce qu'elles déplacent le périmètre d'une
 phase ou le texte d'un écran :
@@ -881,11 +881,12 @@ phase ou le texte d'un écran :
 
 Exécuté : le modèle de `FR-AUTH-04` et de `FR-AUTH-05`, dans leur rédaction de la 1.3.0 et dans
 celle de A26, avec `@authbase/crypto` de `main` (`7055aac`) et deux coûts en usage. Dans la
-rédaction de la 1.3.0, huit cas donnent trois réponses distinctes et deux suites d'opérations, et
-la sixième réponse sépare un email avec compte d'un email sans compte. Dans celle de A26, les huit
-cas (email inconnu, mot de passe faux à chaque coût, compte verrouillé avec un mot de passe faux
-puis juste, à chaque coût, compte `suspended`, compte verrouillé et `suspended`) donnent une seule
-réponse et une seule suite, `19456+65536` ; les deux séries de six réponses sont identiques ; une
+rédaction de la 1.3.0, huit cas donnent trois réponses distinctes (un `401` et deux `423` que
+sépare `retryAfterSec`) et deux suites d'opérations, et la sixième réponse sépare un email avec
+compte d'un email sans compte. Dans celle de A26, les huit cas (email inconnu, mot de passe faux
+sur un compte à chaque coût, compte verrouillé avec un mot de passe faux puis avec le bon, compte
+verrouillé dont le hash est à l'autre coût, compte `suspended`, compte verrouillé et `suspended`)
+donnent une seule réponse et une seule suite, `19456+65536` ; les deux séries de six réponses sont identiques ; une
 tentative pendant le verrouillage ne change ni le compteur ni `locked_until` ; à l'expiration, le
 bon mot de passe ouvre la session et remet le compteur à zéro. Le modèle est séquentiel : les
 tentatives simultanées (V3f) ne sont pas exécutées.
@@ -894,5 +895,5 @@ Non vérifié : tout ce qui tient au service de connexion, qui n'existe pas. Le 
 il montre que le texte s'implémente avec ce que `@authbase/crypto` exporte et qu'il ne se contredit
 pas, pas qu'une implémentation le respecte. Les durées de ce modèle ne sont pas exploitables au-delà
 de l'écart entre 0 et 50 ms : la machine de revue était bruyante (médianes dispersées de 6 à 19 ms
-selon la série, sans ordre stable entre les cas). L'écart dû aux écritures en base n'est pas
+selon la série, sur quatre séries, sans ordre stable entre les cas). L'écart dû aux écritures en base n'est pas
 mesuré.
