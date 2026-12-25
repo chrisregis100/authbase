@@ -975,6 +975,13 @@ si le hash est recalculé (A25), l'instruction écrit le hash de l'ancien mot de
 nouveau, ce qui annule la réinitialisation. Une condition de plus dans la même instruction,
 `password_hash` égal au hash vérifié, refuse les deux (reproduit). A26 ne l'écrivait pas.
 
+Cette condition ne suffit pas si la révocation précède la mise à jour du hash. La spécification
+1.4.0 énumère les actions de `FR-AUTH-07` ; elle n'impose pas leur ordre dans une transaction.
+`FR-AUTH-08` ne dit même pas quand `password_hash` est écrit par rapport à la révocation des
+autres sessions. Si la révocation précède la mise à jour de `password_hash`, une connexion dont
+l'écriture de réussite voit encore l'ancien hash peut insérer une session pendant que la mise à
+jour attend le verrou de ligne. La révocation ne voit pas cette session.
+
 ### Décision
 
 Régis KIKI, propriétaire de la spécification, a tranché le 25 décembre 2026 : l'écriture de
@@ -986,13 +993,15 @@ changé pendant la tentative.
 
 Ce qui suit fixe ce que cette décision laissait ouvert.
 
-| Question                                   | Décision                                                                                 | Raison                                                                                            |
-| :----------------------------------------- | :--------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
-| Quelle valeur comparer ?                   | Le `password_hash` lu pour cette tentative, celui que la suite de `SEC-03` a vérifié     | C'est le hash de l'ancien mot de passe si une réinitialisation ou un changement a eu lieu ensuite |
-| Où poser la condition ?                    | Dans la même instruction de réussite que A26, avec `active` et l'absence de verrouillage | Une lecture suivie d'écritures laisserait la même fenêtre que le verrouillage                     |
-| Que faire si aucune ligne n'est modifiée ? | `401 INVALID_CREDENTIALS` ; ni session, ni challenge MFA, ni hash recalculé              | La tentative n'a plus le mot de passe courant ; la réponse est celle d'un échec ordinaire         |
-| La suite Argon2id change-t-elle ?          | Non                                                                                      | La course se joue après les vérifications, à l'écriture                                           |
-| Le verrouillage de A26 change-t-il ?       | Non                                                                                      | A26 reste `FR-AUTH-05` et `SEC-13`                                                                |
+| Question                                                    | Décision                                                                                              | Raison                                                                                                                                   |
+| :---------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| Quelle valeur comparer ?                                    | Le `password_hash` lu pour cette tentative, celui que la suite de `SEC-03` a vérifié                  | C'est le hash de l'ancien mot de passe si une réinitialisation ou un changement a eu lieu ensuite                                        |
+| Où poser la condition ?                                     | Dans la même instruction de réussite que A26, avec `active` et l'absence de verrouillage              | Une lecture suivie d'écritures laisserait la même fenêtre que le verrouillage                                                            |
+| Que faire si aucune ligne n'est modifiée ?                  | `401 INVALID_CREDENTIALS` ; ni session, ni challenge MFA, ni hash recalculé                           | La tentative n'a plus le mot de passe courant ; la réponse est celle d'un échec ordinaire                                                |
+| La suite Argon2id change-t-elle ?                           | Non                                                                                                   | La course se joue après les vérifications, à l'écriture                                                                                  |
+| Le verrouillage de A26 change-t-il ?                        | Non                                                                                                   | A26 reste `FR-AUTH-05` et `SEC-13`                                                                                                       |
+| Dans quel ordre `FR-AUTH-07` et `FR-AUTH-08` écrivent-ils ? | `password_hash` d'abord, puis révocation des sessions et des refresh tokens, dans la même transaction | Sinon une connexion peut insérer une session que la révocation ne voit pas, pendant que la mise à jour du hash attend le verrou de ligne |
+| Qui se dispute la ligne `users` ?                           | L'écriture de réussite de connexion et cette mise à jour de `password_hash`                           | C'est ce verrou qui fait voir le nouveau hash à la connexion, ou l'ancien à la mise à jour, jamais les deux à la fois                    |
 
 **Écriture de réussite.** Une seule instruction, conditionnée à ce que le compte soit alors
 `active`, non verrouillé, et que `password_hash` soit égal au hash que cette tentative a vérifié,
@@ -1000,6 +1009,11 @@ remet le compteur à zéro et écrit le hash recalculé s'il y en a un. La sessi
 cette instruction a modifié la ligne, et dans la même transaction ; le challenge MFA, qui est dans
 Redis, n'est créé qu'après elle. Si elle ne modifie aucune ligne, la réponse est
 `401 INVALID_CREDENTIALS`.
+
+**Ordre de `FR-AUTH-07` et de `FR-AUTH-08`.** Dans la même transaction, `password_hash` est mis à
+jour avant la révocation des sessions et des refresh tokens. L'écriture de réussite de connexion
+et cette mise à jour se disputent la même ligne `users`. Révoquer d'abord n'est plus un ordre
+permis.
 
 ### A27 — Sections 2.1 (`FR-AUTH-04`, `FR-AUTH-05`, `FR-AUTH-07`, `FR-AUTH-08`), 3.4 et 6.1 (`SEC-03`)
 
@@ -1027,13 +1041,25 @@ Le reste de la cellule, y compris « Si cette écriture ne modifie aucune ligne,
 `401 INVALID_CREDENTIALS` », ne change pas : l'écriture y désigne désormais celle qui porte aussi
 la condition sur `password_hash`.
 
-**3. `FR-AUTH-07`.** Ajouter à la fin de la première cellule :
+**3. `FR-AUTH-07`.** Dans la première cellule, remplacer « met à jour `password_hash`, marque
+`consumed_at = now()`, remet `failed_login_attempts = 0` / `locked_until = NULL`, **révoque toutes
+les sessions IdP actives** et **tous les `refresh_tokens` actifs** de l'utilisateur, » par :
 
-> Une connexion qui a vérifié l'ancien mot de passe et dont l'écriture de réussite s'achève après cette mise à jour de `password_hash` ne crée ni session ni challenge MFA et n'écrit pas de hash recalculé (`FR-AUTH-04`, `FR-AUTH-05`).
+> dans une même transaction, met à jour `password_hash` avant de révoquer les sessions et les refresh tokens, marque `consumed_at = now()`, remet `failed_login_attempts = 0` / `locked_until = NULL`, **révoque toutes les sessions IdP actives** et **tous les `refresh_tokens` actifs** de l'utilisateur,
 
-**4. `FR-AUTH-08`.** Ajouter à la fin de la première cellule :
+Ajouter à la fin de la première cellule :
 
-> Une connexion qui a vérifié l'ancien mot de passe et dont l'écriture de réussite s'achève après cette mise à jour de `password_hash` ne crée ni session ni challenge MFA et n'écrit pas de hash recalculé (`FR-AUTH-04`, `FR-AUTH-05`).
+> Une connexion qui a vérifié l'ancien mot de passe et dont l'écriture de réussite s'achève après cette mise à jour de `password_hash` ne crée ni session ni challenge MFA et n'écrit pas de hash recalculé (`FR-AUTH-04`, `FR-AUTH-05`). L'écriture de réussite de connexion et cette mise à jour de `password_hash` se disputent la même ligne `users`.
+
+**4. `FR-AUTH-08`.** Dans la première cellule, remplacer « Effectue une **rotation de l'ID de la
+session courante** (nouveau `token_hash` + nouveau cookie `__Host-authbase_sid`), **révoque toutes
+les autres sessions actives** et les `refresh_tokens` qui leur sont attachés, » par :
+
+> met à jour `password_hash`, puis, dans la même transaction, effectue une **rotation de l'ID de la session courante** (nouveau `token_hash` + nouveau cookie `__Host-authbase_sid`) et **révoque toutes les autres sessions actives** et les `refresh_tokens` qui leur sont attachés,
+
+Ajouter à la fin de la première cellule :
+
+> Une connexion qui a vérifié l'ancien mot de passe et dont l'écriture de réussite s'achève après cette mise à jour de `password_hash` ne crée ni session ni challenge MFA et n'écrit pas de hash recalculé (`FR-AUTH-04`, `FR-AUTH-05`). L'écriture de réussite de connexion et cette mise à jour de `password_hash` se disputent la même ligne `users`.
 
 **5. Section 3.4, étape 3.** Ajouter, en deuxième puce sous « Soumission Login », après la puce du
 verrouillage :
@@ -1050,15 +1076,16 @@ Spécifications en juge.
 
 ### Tests que l'implémentation doit avoir
 
-| #    | Cas                                                                                                                                                                                                                                            |
-| :--- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| V16a | Connexion avec l'ancien mot de passe, dont les vérifications s'achèvent après une réinitialisation (`FR-AUTH-07`) : `401 INVALID_CREDENTIALS`, aucune session, aucun challenge MFA, `password_hash` égal à celui écrit par la réinitialisation |
-| V16b | Même cas, avec un hash dont le coût diffère du coût configuré : le hash recalculé de l'ancien mot de passe n'est pas écrit par-dessus le nouveau                                                                                               |
-| V16c | Même cas après un changement de mot de passe (`FR-AUTH-08`) : `401`, aucune session nouvelle, le hash reste celui du changement, la session courante tournée par `FR-AUTH-08` n'est pas révoquée par cette tentative                           |
-| V16d | Connexion avec le nouveau mot de passe, commencée après la réinitialisation ou le changement : la session s'ouvre comme une connexion ordinaire                                                                                                |
-| V16e | Les deux routes de connexion ; sur celle de l'interaction, aucune session n'est posée et l'interaction n'est pas finalisée                                                                                                                     |
-| V16f | Écriture de réussite : l'instruction exige `password_hash` égal au hash vérifié, en plus de `active` et de l'absence de verrouillage ; si elle ne modifie aucune ligne, ni session, ni challenge MFA, ni hash recalculé                        |
-| V16g | Réinitialisation puis, sans course, connexion avec l'ancien mot de passe : `401` ; connexion avec le nouveau : session ouverte. Les sessions révoquées par `FR-AUTH-07` restent révoquées                                                      |
+| #    | Cas                                                                                                                                                                                                                                                                                                                                                                                     |
+| :--- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V16a | Connexion avec l'ancien mot de passe, dont les vérifications s'achèvent après une réinitialisation (`FR-AUTH-07`) : `401 INVALID_CREDENTIALS`, aucune session, aucun challenge MFA, `password_hash` égal à celui écrit par la réinitialisation                                                                                                                                          |
+| V16b | Même cas, avec un hash dont le coût diffère du coût configuré : le hash recalculé de l'ancien mot de passe n'est pas écrit par-dessus le nouveau                                                                                                                                                                                                                                        |
+| V16c | Même cas après un changement de mot de passe (`FR-AUTH-08`) : `401`, aucune session nouvelle, le hash reste celui du changement, la session courante tournée par `FR-AUTH-08` n'est pas révoquée par cette tentative                                                                                                                                                                    |
+| V16d | Connexion avec le nouveau mot de passe, commencée après la réinitialisation ou le changement : la session s'ouvre comme une connexion ordinaire                                                                                                                                                                                                                                         |
+| V16e | Les deux routes de connexion ; sur celle de l'interaction, aucune session n'est posée et l'interaction n'est pas finalisée                                                                                                                                                                                                                                                              |
+| V16f | Écriture de réussite : l'instruction exige `password_hash` égal au hash vérifié, en plus de `active` et de l'absence de verrouillage ; si elle ne modifie aucune ligne, ni session, ni challenge MFA, ni hash recalculé                                                                                                                                                                 |
+| V16g | Réinitialisation puis, sans course, connexion avec l'ancien mot de passe : `401` ; connexion avec le nouveau : session ouverte. Les sessions révoquées par `FR-AUTH-07` restent révoquées                                                                                                                                                                                               |
+| V16h | Ordre de `FR-AUTH-07` et de `FR-AUTH-08` : `password_hash` est mis à jour avant la révocation des sessions et des refresh tokens, dans la même transaction. Une révocation lancée avant la mise à jour du hash, avec une connexion concurrente à l'ancien mot de passe, n'est plus un ordre permis. Après l'ordre exigé, aucune session créée par l'ancien mot de passe ne reste active |
 
 ### Ce que la décision ne ferme pas
 
