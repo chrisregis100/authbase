@@ -109,7 +109,7 @@ differs from what the schemas generate, so a schema change must come with the re
 | Scopes       | `SCOPES`, `SCOPE_CLAIMS`, `claimsForScopes`, `ScopeSetSchema`, `parseScopeParameter`                                                                                                        |
 | Claims       | `IdTokenClaimsSchema`, `AccessTokenClaimsSchema`, `UserInfoClaimsSchema`, `JWT_TYP`                                                                                                         |
 | Email        | `EmailSchema`, `normalizeEmail`, `emailLocalPart`                                                                                                                                           |
-| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                                                                  |
+| Password     | `PasswordInputSchema`, `checkPasswordPolicy`, `compromisedPasswordKey`, `passwordLength`, `PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH`                                                      |
 | Redirect URI | `RedirectUriSchema`, `findRedirectUriViolation`, `isValidRedirectUri`, `isRegisteredRedirectUri`                                                                                            |
 | HTTP names   | `COOKIE_NAMES`, `CSRF_HEADER_NAME`, `REQUEST_ID_HEADER_NAME`                                                                                                                                |
 
@@ -117,13 +117,37 @@ differs from what the schemas generate, so a schema change must come with the re
 
 Two rules answer with their own error code, so the request schemas deliberately do not enforce them:
 
-1. **Password policy (`FR-AUTH-02`)**. Request bodies only bound a password to 1..1024 UTF-16 code
-   units and never trim it. The server calls
+1. **Password policy (`FR-AUTH-02`)**. The server calls
    `checkPasswordPolicy(password, { email, currentPassword, isCompromised })` and answers
-   `422 PASSWORD_POLICY_VIOLATION` with `details: { violations }` when the result is not empty. The
-   list of compromised passwords is not part of this package, which ships to the browser: the
-   server supplies the lookup, which receives the lowercased password. `apps/web` may call the same
-   function without `isCompromised` for inline feedback.
+   `422 PASSWORD_POLICY_VIOLATION` with `details: { violations }` when the result is not empty.
+   `apps/web` may call the same function without `isCompromised` for inline feedback.
+   - **One form.** `@authbase/crypto` hashes and verifies the Unicode NFKC form of a password
+     (NIST SP 800-63B). Every rule is evaluated on that form, so that none judges another string
+     than the one an attacker has to guess: the length, in Unicode code points; the compromised
+     list; the local part of the email; the comparison with the current password. The values the
+     password is compared with are brought to the same form by the function: pass the email and
+     the current password as they were received.
+   - **Never normalize outside.** Request bodies carry the password as it was typed: the schemas
+     never trim nor normalize it, and the server passes that same string to `checkPasswordPolicy`
+     and to `hashPassword` or `verifyPassword`.
+   - **Compromised list.** It is not part of this package, which ships to the browser: the server
+     supplies the lookup. It receives `compromisedPasswordKey(password)`, the NFKC form
+     lowercased, and the server builds its list with the same function.
+   - **Case.** The compromised list and the local part are compared with `toLowerCase()`, not
+     with a full case folding: `ß` and `ss` stay distinct. The current password is compared with
+     its case, since the hash keeps it.
+   - **Bounds.** A request body bounds a password to 1..1024 UTF-16 code units as received; the
+     policy bounds its NFKC form to 12..128 code points. Normalization changes the length both
+     ways (`e` + U+0301 counts once, `…` counts three times, U+FDFA eighteen), and the policy
+     always follows the hash. No password the policy accepts is refused by the schema: a
+     character of an NFKC string takes 6 code units at most however it is written (Unicode 17),
+     hence 768 for 128 characters. The longest string the hash function can receive is a login password of
+     1024 code units, 18 432 code points once normalized.
+   - **Malformed strings.** `PasswordInputSchema` refuses a string with a lone UTF-16 surrogate,
+     in every body that carries a password, login included, with `400 VALIDATION_ERROR`. Such a
+     string has no UTF-8 encoding: hashed, two different passwords would verify each other. A
+     caller that does not go through a request schema (a command line, a seed) must parse the
+     password with `PasswordInputSchema` before it calls the policy or the hash function.
 2. **Redirect URIs (`SEC-08`)**. `RedirectUriSchema` enforces every rule that does not depend on the
    environment and tolerates `http://localhost` and `http://127.0.0.1`. In production the server
    must also reject any URI for which `findRedirectUriViolation(uri)` is not `null`; its default
@@ -269,7 +293,7 @@ the choice below applies until the specification is amended.
 | 6   | Shape of `user` in the login response, of `client`, and of an audit log item                        | `user` as in `/auth/session`; `client` and audit items from the table columns, camelCase, without any secret                                       |
 | 7   | Format of timestamps in responses                                                                   | ISO-8601 UTC strings                                                                                                                               |
 | 8   | `details` of errors                                                                                 | Optional, except: `fieldErrors` (+ `formErrors`) for validation errors, `violations` for the password policy, `retryAfterSec` for a locked account |
-| 9   | "12 to 128 characters"                                                                              | Unicode code points; no Unicode normalization; the local-part rule ignores local parts shorter than 3 characters                                   |
+| 9   | "12 to 128 characters"                                                                              | Unicode code points of the NFKC form, the one `@authbase/crypto` hashes; the local-part rule ignores local parts shorter than 3 characters         |
 | 10  | `FR-AUTH-08` requires a new password "distinct from the old one" without an error code              | Violation `same_as_current` of `422 PASSWORD_POLICY_VIOLATION`                                                                                     |
 | 11  | Maximum length of an email                                                                          | 254 characters                                                                                                                                     |
 | 12  | Cursor "signed/structured"                                                                          | Unsigned base64url JSON `{ id, sortKey }`, validated by Zod: it carries no authority                                                               |
@@ -289,8 +313,9 @@ the choice below applies until the specification is amended.
 ## Tests
 
 `pnpm --filter @authbase/contracts test` covers, among others: the rejection of unknown properties
-on every request schema at every depth, the bounds of the password policy, the redirect URI
-rejection cases and exact matching, the redaction of secrets in audit metadata and the fact that no
-caller-chosen value can fail an audit event, the error table,
+on every request schema at every depth, the bounds of the password policy and the fact that it
+judges the NFKC form that is hashed, the refusal of a malformed password, the redirect URI
+rejection cases and exact matching, the redaction of secrets in audit metadata in each writing that
+keeps them usable, the fact that no caller-chosen value can fail an audit event, the error table,
 the endpoint inventory against section 4.1, the OpenAPI document, and the absence of any Node.js
 dependency in the root entry.

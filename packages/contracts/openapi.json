@@ -217,7 +217,12 @@
         "type": "object",
         "properties": {
           "email": { "type": "string", "maxLength": 254, "format": "email" },
-          "password": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Well-formed Unicode string of 1024 UTF-16 code units at most, taken as it is sent. The password policy and the hash apply to its NFKC form."
+          },
           "name": { "type": "string", "minLength": 1, "maxLength": 100 }
         },
         "required": ["email", "password", "name"],
@@ -248,7 +253,12 @@
         "type": "object",
         "properties": {
           "email": { "type": "string", "maxLength": 254, "format": "email" },
-          "password": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Well-formed Unicode string of 1024 UTF-16 code units at most, taken as it is sent. The password policy and the hash apply to its NFKC form."
+          },
           "rememberMe": { "type": "boolean" }
         },
         "required": ["email", "password"],
@@ -285,7 +295,12 @@
         "type": "object",
         "properties": {
           "token": { "type": "string", "minLength": 1, "maxLength": 512 },
-          "newPassword": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          "newPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Well-formed Unicode string of 1024 UTF-16 code units at most, taken as it is sent. The password policy and the hash apply to its NFKC form."
+          }
         },
         "required": ["token", "newPassword"],
         "additionalProperties": false
@@ -449,8 +464,18 @@
       "ChangePasswordRequest": {
         "type": "object",
         "properties": {
-          "currentPassword": { "type": "string", "minLength": 1, "maxLength": 1024 },
-          "newPassword": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          "currentPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Well-formed Unicode string of 1024 UTF-16 code units at most, taken as it is sent. The password policy and the hash apply to its NFKC form."
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Well-formed Unicode string of 1024 UTF-16 code units at most, taken as it is sent. The password policy and the hash apply to its NFKC form."
+          }
         },
         "required": ["currentPassword", "newPassword"],
         "additionalProperties": false
