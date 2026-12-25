@@ -100,43 +100,46 @@ describe('token claims (specification, section 3.2)', () => {
     expect(IdTokenClaimsSchema.safeParse({ ...claims, amr: ['sms'] }).success).toBe(false);
   });
 
+  const accessTokenClaims = {
+    iss: 'https://auth.example.com',
+    sub: USER_ID,
+    aud: 'https://auth.example.com/oauth/userinfo',
+    client_id: 'demo-app-1',
+    exp: now + 300,
+    iat: now,
+    nbf: now,
+    jti: 'engine-generated-id',
+    scope: 'openid profile',
+    sid: USER_ID,
+    amr: ['pwd', 'otp'],
+  };
+
   it('describes the access token', () => {
-    const claims = {
-      iss: 'https://auth.example.com',
-      sub: USER_ID,
-      aud: 'https://auth.example.com',
-      client_id: 'demo-app-1',
-      exp: now + 300,
-      iat: now,
-      nbf: now,
-      jti: 'engine-generated-id',
-      scope: 'openid profile',
-      sid: USER_ID,
-      amr: ['pwd', 'otp'],
-    };
-    expect(AccessTokenClaimsSchema.parse(claims)).toEqual(claims);
-    const { client_id: _clientId, ...withoutClient } = claims;
-    expect(AccessTokenClaimsSchema.safeParse(withoutClient).success).toBe(false);
+    expect(AccessTokenClaimsSchema.parse(accessTokenClaims)).toEqual(accessTokenClaims);
   });
 
-  it('accepts the opaque jti of the OIDC engine in the access token, and its audiences', () => {
-    const claims = {
-      iss: 'https://auth.example.com',
-      sub: USER_ID,
-      aud: ['demo-app-1', 'https://auth.example.com/oauth/userinfo'],
-      client_id: 'demo-app-1',
-      exp: now + 300,
-      iat: now,
-      nbf: now,
-      jti: 'engine-generated-id',
-      scope: 'openid',
-      sid: USER_ID,
-      amr: ['pwd'],
-    };
-    expect(AccessTokenClaimsSchema.parse(claims)).toEqual(claims);
-    expect(AccessTokenClaimsSchema.parse({ ...claims, jti: USER_ID }).jti).toBe(USER_ID);
-    expect(AccessTokenClaimsSchema.safeParse({ ...claims, jti: '' }).success).toBe(false);
-    const { jti: _jti, ...withoutJti } = claims;
-    expect(AccessTokenClaimsSchema.safeParse(withoutJti).success).toBe(false);
+  it.each(['iss', 'sub', 'aud', 'client_id', 'exp', 'iat', 'nbf', 'jti', 'scope', 'sid', 'amr'])(
+    'requires the claim %s in the access token',
+    (claim) => {
+      const claims = Object.fromEntries(
+        Object.entries(accessTokenClaims).filter(([name]) => name !== claim),
+      );
+      expect(AccessTokenClaimsSchema.safeParse(claims).success).toBe(false);
+    },
+  );
+
+  it('takes a single string as audience of the access token, never a list (ADR-0004, E6)', () => {
+    const userinfo = accessTokenClaims.aud;
+    expect(AccessTokenClaimsSchema.parse(accessTokenClaims).aud).toBe(userinfo);
+    for (const aud of [[userinfo], ['demo-app-1', userinfo], [], '', null, 42, { userinfo }]) {
+      expect(AccessTokenClaimsSchema.safeParse({ ...accessTokenClaims, aud }).success).toBe(false);
+    }
+  });
+
+  it('accepts the opaque jti of the OIDC engine in the access token', () => {
+    expect(AccessTokenClaimsSchema.parse({ ...accessTokenClaims, jti: USER_ID }).jti).toBe(USER_ID);
+    expect(AccessTokenClaimsSchema.safeParse({ ...accessTokenClaims, jti: '' }).success).toBe(
+      false,
+    );
   });
 });

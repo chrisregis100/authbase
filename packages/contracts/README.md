@@ -272,13 +272,13 @@ What the server must do:
 Version `1.1.0` settles the five gaps between the specification and `node-oidc-provider` that
 ADR-0001 listed as E1 to E5 (specification, section 10.5). In these contracts:
 
-| Gap | Decision                                                                                           | In the contracts                                                                                                                             |
-| --- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| E1  | `/oauth/userinfo` is a Hono route of AuthBase that verifies the JWT itself (section 3.1)           | The route validates the claims with `AccessTokenClaimsSchema`, whose `aud` is a string or a list, and answers with `UserInfoClaimsSchema`    |
-| E2  | The `jti` of the `access_token` is the opaque identifier of the engine, not a UUIDv7 (section 3.2) | `AccessTokenClaimsSchema.jti` is a non-empty string                                                                                          |
-| E3  | Resume cookie `__Secure-authbase_resume`, `Path=/oauth/authorize/<uid>` (section 3.4, `SEC-06`)    | `COOKIE_NAMES.secure.resume` and `COOKIE_NAMES.insecure.resume`; no `/api/v1` endpoint reads it, so the OpenAPI document does not declare it |
-| E4  | One interaction at a time per browser; the replaced one gets `404 INTERACTION_NOT_FOUND` (3.4)     | Already declared on every interaction endpoint; the web application must offer to start again from the client                                |
-| E5  | Refresh token expiry is `min(first issuance + 30 days, now + 14 days)` at each rotation (3.2)      | Nothing: no contract carries a refresh token lifetime                                                                                        |
+| Gap | Decision                                                                                           | In the contracts                                                                                                                                      |
+| --- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1  | `/oauth/userinfo` is a Hono route of AuthBase that verifies the JWT itself (section 3.1)           | The route validates the claims with `AccessTokenClaimsSchema`, whose `aud` is a single string (ADR-0004, E6), and answers with `UserInfoClaimsSchema` |
+| E2  | The `jti` of the `access_token` is the opaque identifier of the engine, not a UUIDv7 (section 3.2) | `AccessTokenClaimsSchema.jti` is a non-empty string                                                                                                   |
+| E3  | Resume cookie `__Secure-authbase_resume`, `Path=/oauth/authorize/<uid>` (section 3.4, `SEC-06`)    | `COOKIE_NAMES.secure.resume` and `COOKIE_NAMES.insecure.resume`; no `/api/v1` endpoint reads it, so the OpenAPI document does not declare it          |
+| E4  | One interaction at a time per browser; the replaced one gets `404 INTERACTION_NOT_FOUND` (3.4)     | Already declared on every interaction endpoint; the web application must offer to start again from the client                                         |
+| E5  | Refresh token expiry is `min(first issuance + 30 days, now + 14 days)` at each rotation (3.2)      | Nothing: no contract carries a refresh token lifetime                                                                                                 |
 
 `/oauth/userinfo` is not an `/api/v1` endpoint: it answers with OAuth bearer errors
 (`WWW-Authenticate`), not with `ApiError`, and stays out of `endpoints` and of `openapi.json`.
