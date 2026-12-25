@@ -25,6 +25,9 @@ function fakeCrypto(): PasswordCrypto & { hashes: string[] } {
     needsRehash() {
       return false;
     },
+    isUsableHash(passwordHash) {
+      return passwordHash.startsWith('$argon2id$v=19$');
+    },
   };
 }
 
@@ -100,6 +103,30 @@ describe('SEC-03 login verification suite', () => {
 
     expect(result.matched).toBe(false);
     expect(result.storedHashUsable).toBe(false);
+    expect(calls).toEqual([{ memoryCostKiB: 19_456, kind: 'dummy' }]);
+  });
+
+  it('treats a hash with non-SEC-03 time cost as unusable instead of throwing', async () => {
+    const runtime = await prepareAuthRuntime({
+      memoryCostKiB: 19_456,
+      otherMemoryCostsKiB: [],
+    });
+    const storedHash = (await runtime.crypto.hash('violet-orbit-lantern-92', 19_456)).replace(
+      't=3',
+      't=1',
+    );
+    const calls: PasswordVerifyCall[] = [];
+    runtime.onVerify = (call) => {
+      calls.push(call);
+    };
+
+    await expect(
+      runLoginVerificationSuite({
+        runtime,
+        password: 'violet-orbit-lantern-92',
+        storedHash,
+      }),
+    ).resolves.toEqual({ matched: false, storedHashUsable: false });
     expect(calls).toEqual([{ memoryCostKiB: 19_456, kind: 'dummy' }]);
   });
 });

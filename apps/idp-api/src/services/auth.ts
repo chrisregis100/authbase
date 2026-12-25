@@ -475,9 +475,9 @@ async function recordFailedLogin(
         locked_until = CASE
           WHEN failed_login_attempts + 1 >= ${LOCK_THRESHOLD_LONG}
             THEN now() + (${LOCK_DURATION_LONG_SEC} || ' seconds')::interval
-          WHEN failed_login_attempts + 1 >= ${LOCK_THRESHOLD_MEDIUM}
+          WHEN failed_login_attempts + 1 = ${LOCK_THRESHOLD_MEDIUM}
             THEN now() + (${LOCK_DURATION_MEDIUM_SEC} || ' seconds')::interval
-          WHEN failed_login_attempts + 1 >= ${LOCK_THRESHOLD_SHORT}
+          WHEN failed_login_attempts + 1 = ${LOCK_THRESHOLD_SHORT}
             THEN now() + (${LOCK_DURATION_SHORT_SEC} || ' seconds')::interval
           ELSE locked_until
         END,

@@ -109,6 +109,10 @@ export async function rotateSession(options: {
     .update(sessions)
     .set({ revokedAt: now })
     .where(and(eq(sessions.id, options.current.id), isNull(sessions.revokedAt)));
+  await options.db
+    .update(refreshTokens)
+    .set({ revokedAt: now, revokedReason: 'session_revoked' })
+    .where(and(eq(refreshTokens.sessionId, options.current.id), isNull(refreshTokens.revokedAt)));
   await options.redis.del(`session:${options.current.tokenHash}`);
   return createSession({
     db: options.db,

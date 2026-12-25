@@ -15,6 +15,7 @@ export interface PasswordCrypto {
   verify(password: string, passwordHash: string): Promise<boolean>;
   createDummy(memoryCostKiB: number): Promise<string>;
   needsRehash(passwordHash: string, memoryCostKiB: number): boolean;
+  isUsableHash(passwordHash: string): boolean;
 }
 
 export const defaultPasswordCrypto: PasswordCrypto = {
@@ -23,6 +24,14 @@ export const defaultPasswordCrypto: PasswordCrypto = {
   createDummy: (memoryCostKiB) => createDummyPasswordHash({ memoryCostKiB }),
   needsRehash: (passwordHash, memoryCostKiB) =>
     passwordHashNeedsRehash(passwordHash, { memoryCostKiB }),
+  isUsableHash: (passwordHash) => {
+    try {
+      passwordHashNeedsRehash(passwordHash);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
 
 export interface AuthRuntime {
@@ -80,11 +89,7 @@ export async function runLoginVerificationSuite(options: {
   const { runtime, password, storedHash } = options;
   const storedCost = storedHash === undefined ? undefined : readStoredMemoryCost(storedHash);
   const storedUsable =
-    storedHash !== undefined &&
-    storedCost !== undefined &&
-    storedCost >= 19_456 &&
-    storedCost <= 262_144 &&
-    storedHash.startsWith('$argon2id$v=19$');
+    storedHash !== undefined && storedCost !== undefined && runtime.crypto.isUsableHash(storedHash);
 
   let matched = false;
   for (const cost of runtime.costsInUse) {
@@ -94,7 +99,7 @@ export async function runLoginVerificationSuite(options: {
       throw new Error('missing dummy password hash');
     }
     runtime.onVerify?.({ memoryCostKiB: cost, kind: useAccountHash ? 'account' : 'dummy' });
-    const verified = await runtime.crypto.verify(password, hash);
+    const verified = await verifyWithoutThrowing(runtime, password, hash);
     if (useAccountHash) {
       matched = verified;
     }
@@ -102,8 +107,20 @@ export async function runLoginVerificationSuite(options: {
 
   if (storedUsable && !runtime.costsInUse.includes(storedCost)) {
     runtime.onVerify?.({ memoryCostKiB: storedCost, kind: 'account' });
-    matched = await runtime.crypto.verify(password, storedHash);
+    matched = await verifyWithoutThrowing(runtime, password, storedHash);
   }
 
   return { matched: storedUsable && matched, storedHashUsable: storedUsable };
+}
+
+async function verifyWithoutThrowing(
+  runtime: AuthRuntime,
+  password: string,
+  passwordHash: string,
+): Promise<boolean> {
+  try {
+    return await runtime.crypto.verify(password, passwordHash);
+  } catch {
+    return false;
+  }
 }

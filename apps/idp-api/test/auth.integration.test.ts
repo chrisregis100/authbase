@@ -214,6 +214,105 @@ describe.skipIf(!infraAvailable)('auth core HTTP API', () => {
     expect(unlocked.status).toBe(200);
   });
 
+  it('does not re-lock on intermediate failures after a lock expires', async () => {
+    const email = 'relock@example.com';
+    const csrf = await issueCsrf(harness);
+    await registerAndVerify(harness, csrf, email);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const failed = await postJson(harness, '/api/v1/auth/login', csrf, {
+        email,
+        password: 'wrong-password-value',
+      });
+      expect(failed.status).toBe(401);
+    }
+    await waitFor(() => harness.mailer.sent.some((item) => item.kind === 'locked'));
+    await harness.database.db.execute(sql`
+      UPDATE users SET locked_until = now() - interval '1 second' WHERE email = ${email}
+    `);
+    const intermediate = await postJson(harness, '/api/v1/auth/login', csrf, {
+      email,
+      password: 'wrong-password-value',
+    });
+    expect(intermediate.status).toBe(401);
+    const rows = await harness.database.pool.query<{
+      failed_login_attempts: number;
+      locked_until: Date | null;
+    }>('SELECT failed_login_attempts, locked_until FROM users WHERE email = $1', [email]);
+    expect(rows.rows[0]?.failed_login_attempts).toBe(6);
+    expect(
+      rows.rows[0]?.locked_until === null ||
+        (rows.rows[0]?.locked_until?.getTime() ?? 0) <= Date.now(),
+    ).toBe(true);
+    expect(harness.mailer.sent.filter((item) => item.kind === 'locked')).toHaveLength(1);
+    const unlocked = await postJson(harness, '/api/v1/auth/login', csrf, {
+      email,
+      password: TEST_PASSWORD,
+    });
+    expect(unlocked.status).toBe(200);
+  });
+
+  it('returns INVALID_CREDENTIALS when a stored hash is outside SEC-03 parameters', async () => {
+    const email = 'badhash@example.com';
+    const csrf = await issueCsrf(harness);
+    await registerAndVerify(harness, csrf, email);
+    await harness.database.pool.query(
+      `UPDATE users SET password_hash = replace(password_hash, 't=3', 't=1') WHERE email = $1`,
+      [email],
+    );
+    const response = await postJson(harness, '/api/v1/auth/login', csrf, {
+      email,
+      password: TEST_PASSWORD,
+    });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+  });
+
+  it('revokes refresh tokens bound to a session rotated at login', async () => {
+    const email = 'rotate@example.com';
+    const csrf = await issueCsrf(harness);
+    await registerAndVerify(harness, csrf, email);
+    const login = await postJson(harness, '/api/v1/auth/login', csrf, {
+      email,
+      password: TEST_PASSWORD,
+    });
+    expect(login.status).toBe(200);
+    const afterLogin = cookieHeader(login, csrf.cookie);
+    const rebound = await issueCsrf(harness, afterLogin);
+    const session = await harness.app.request('/api/v1/auth/session', {
+      headers: { cookie: cookieHeader(login, rebound.cookie) },
+    });
+    const sessionBody = (await session.json()) as {
+      authenticated: boolean;
+      user: { id: string };
+      session: { id: string };
+    };
+    expect(sessionBody.authenticated).toBe(true);
+    const clientId = `ab_cli_rotate_${sessionBody.session.id.replaceAll('-', '')}`;
+    const clientRows = await harness.database.pool.query<{ id: string }>(
+      `INSERT INTO oauth_clients (id, client_id, name, client_type, redirect_uris)
+       VALUES (gen_random_uuid(), $1, 'Rotate Test', 'public', ARRAY['https://app.example/callback'])
+       RETURNING id`,
+      [clientId],
+    );
+    const tokenHash = hashOpaqueToken('refresh-token-value-for-rotation-test');
+    await harness.database.pool.query(
+      `INSERT INTO refresh_tokens
+         (id, token_hash, family_id, client_id, user_id, session_id, scope, expires_at)
+       VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4, 'openid', now() + interval '1 day')`,
+      [tokenHash, clientRows.rows[0]?.id, sessionBody.user.id, sessionBody.session.id],
+    );
+
+    const rotated = await postJson(harness, '/api/v1/auth/login', rebound, {
+      email,
+      password: TEST_PASSWORD,
+    });
+    expect(rotated.status).toBe(200);
+    const revoked = await harness.database.pool.query<{
+      revoked_reason: string | null;
+    }>('SELECT revoked_reason FROM refresh_tokens WHERE token_hash = $1', [tokenHash]);
+    expect(revoked.rows[0]?.revoked_reason).toBe('session_revoked');
+  });
+
   it('rejects mutating requests without a valid CSRF token or origin', async () => {
     const csrf = await issueCsrf(harness);
     const missing = await harness.app.request('/api/v1/auth/register', {
