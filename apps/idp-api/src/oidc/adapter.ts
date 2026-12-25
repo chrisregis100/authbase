@@ -463,7 +463,10 @@ export class OidcAdapter implements Adapter {
       })
       .onConflictDoUpdate({
         target: [consents.userId, consents.clientId],
-        set: { scopes, updatedAt: new Date(), revokedAt: null },
+        set: { scopes, updatedAt: new Date() },
+        // A grant save must not undo `revokeAuthorizedApp`. Re-consent goes
+        // through the interaction upsert, which sets `revokedAt` back to null.
+        setWhere: isNull(consents.revokedAt),
       });
   }
 

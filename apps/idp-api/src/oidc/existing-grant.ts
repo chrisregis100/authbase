@@ -22,8 +22,9 @@ export function accountGrantIndexKey(accountId: string, clientId: string): strin
  * login, and first-party implicit consent never went through `/consent`.
  *
  * Existing grants are returned without rewriting `consents`. A reconstructed
- * grant is saved only when Redis no longer holds one, then consent is re-read
- * so a concurrent revocation cannot be undone by `#mirrorGrant`.
+ * grant is saved only when Redis no longer holds one. Grant saves do not clear
+ * `revokedAt`, so a concurrent revocation stays revoked; cleanup then drops
+ * only the grant this loader wrote.
  */
 export async function loadExistingGrant(
   ctx: KoaContextWithOIDC,
@@ -41,10 +42,18 @@ export async function loadExistingGrant(
   }
 
   const existing = await findIndexedGrant(ctx, deps.redis, accountId, clientId);
-  if (existing !== undefined) {
-    return reconcileExistingGrant(ctx, deps, existing, accountId, clientId);
+  const grant =
+    existing === undefined
+      ? await reconstructGrant(ctx, deps, accountId, clientId)
+      : await reconcileExistingGrant(ctx, deps, existing, accountId, clientId);
+  if (grant === undefined) {
+    return undefined;
   }
-  return reconstructGrant(ctx, deps, accountId, clientId);
+  if ((await activeConsentScopes(deps.db, accountId, clientId)) === undefined) {
+    await discardRestoredGrant(grant);
+    return undefined;
+  }
+  return grant;
 }
 
 async function reconcileExistingGrant(
@@ -95,39 +104,20 @@ async function confirmConsentStillActive(
       await grant.save();
       const confirmed = await activeConsentScopes(deps.db, accountId, clientId);
       if (confirmed === undefined) {
-        await discardRestoredGrant(deps, grant, accountId, clientId);
+        await discardRestoredGrant(grant);
         return undefined;
       }
     }
     return grant;
   }
-  await discardRestoredGrant(deps, grant, accountId, clientId);
+  await discardRestoredGrant(grant);
   return undefined;
 }
 
-async function discardRestoredGrant(
-  deps: ExistingGrantDeps,
-  grant: Grant,
-  accountId: string,
-  clientId: string,
-): Promise<void> {
+async function discardRestoredGrant(grant: Grant): Promise<void> {
+  // Adapter destroy drops the account index only when it still points at this
+  // grant, so a newer consent grant is left in place.
   await grant.destroy();
-  await deps.redis.del(accountGrantIndexKey(accountId, clientId));
-  const clientPk = await clientPkFor(deps.db, clientId);
-  if (clientPk === undefined) {
-    return;
-  }
-  const now = new Date();
-  await deps.db
-    .update(consents)
-    .set({ revokedAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(consents.userId, accountId),
-        eq(consents.clientId, clientPk),
-        isNull(consents.revokedAt),
-      ),
-    );
 }
 
 async function findIndexedGrant(
