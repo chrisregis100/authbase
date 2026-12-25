@@ -165,7 +165,11 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     const body = await readJsonBody(c, ResetPasswordRequestSchema);
     await resetPasswordWithToken(authDeps(c), body, auditContext(c));
     clearSessionCookie(c);
-    await issueBoundCsrf(c, undefined);
+    try {
+      await issueBoundCsrf(c, undefined);
+    } catch {
+      // The password is already reset; the client can fetch a new CSRF token.
+    }
     return c.json(ResetPasswordResponseSchema.parse({ reset: true }), 200);
   });
 }

@@ -270,6 +270,12 @@ export async function changeAccountPassword(
       refreshRevokedReason: 'password_changed',
       now,
     });
+    await revokeAllUserRefreshTokens({
+      db: tx,
+      userId: input.user.id,
+      reason: 'password_changed',
+      now,
+    });
 
     await writeAuditLog(
       tx,

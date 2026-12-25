@@ -2,7 +2,7 @@ import { CSRF_HEADER_NAME } from '@authbase/contracts';
 import { generateOpaqueToken, hashOpaqueToken } from '@authbase/crypto';
 import { newId } from '@authbase/db';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { deleteOidcGrantsForClient } from '../src/services/oidc-grant.js';
 import { hashRateLimitIdentifier } from '../src/services/rate-limit.js';
@@ -154,6 +154,34 @@ describe.skipIf(!infraAvailable)('password and account HTTP API', () => {
     expect(await reset.json()).toMatchObject({ code: 'TOKEN_INVALID_OR_EXPIRED' });
   });
 
+  it('returns success when CSRF reissue fails after a completed password reset', async () => {
+    const email = 'reset-csrf@example.com';
+    const csrf = await issueCsrf(harness);
+    await registerAndVerify(harness, csrf, email);
+    await postJson(harness, '/api/v1/auth/forgot-password', csrf, { email });
+    await waitFor(() => harness.mailer.sent.some((item) => item.kind === 'reset'));
+    const token = tokenFromResetMail(harness);
+
+    const originalSet = harness.redis.set.bind(harness.redis);
+    const setSpy = vi.spyOn(harness.redis, 'set').mockImplementation((key, ...args) => {
+      if (typeof key === 'string' && key.startsWith('csrf:')) {
+        return Promise.reject(new Error('redis unavailable'));
+      }
+      return originalSet(key, ...args);
+    });
+
+    const reset = await postJson(harness, '/api/v1/auth/reset-password', csrf, {
+      token,
+      newPassword: NEW_PASSWORD,
+    });
+    setSpy.mockRestore();
+    expect(reset.status).toBe(200);
+    expect(await reset.json()).toEqual({ reset: true });
+
+    const login = await loginAs(harness, csrf, email, NEW_PASSWORD);
+    expect(login.response.status).toBe(200);
+  });
+
   it('enforces forgot-password rate limits and CSRF', async () => {
     const csrf = await issueCsrf(harness);
     const missing = await harness.app.request('/api/v1/auth/forgot-password', {
@@ -219,6 +247,15 @@ describe.skipIf(!infraAvailable)('password and account HTTP API', () => {
     const userId = await userIdByEmail(harness, email);
     const otherSessionId = await currentSessionId(harness, otherCookie);
     await insertRefreshToken(harness, { userId, sessionId: otherSessionId });
+    const expiredSessionId = newId();
+    await harness.database.pool.query(
+      `insert into sessions (
+        id, user_id, token_hash, ip_address, user_agent, amr, auth_time, expires_at
+      ) values ($1, $2, $3, '203.0.113.10', 'test', $4, now() - interval '2 days', now() - interval '1 hour')`,
+      [expiredSessionId, userId, hashOpaqueToken(generateOpaqueToken()), JSON.stringify(['pwd'])],
+    );
+    await insertRefreshToken(harness, { userId, sessionId: expiredSessionId });
+    await insertRefreshToken(harness, { userId, sessionId: null });
 
     const changed = await postJson(harness, '/api/v1/account/password', second.csrf, {
       currentPassword: TEST_PASSWORD,
@@ -242,6 +279,12 @@ describe.skipIf(!infraAvailable)('password and account HTTP API', () => {
       headers: { cookie: currentCookie },
     });
     expect(await previousCurrent.json()).toEqual({ authenticated: false });
+
+    const leftoverTokens = await harness.database.pool.query<{
+      revoked_reason: string | null;
+    }>(`select revoked_reason from refresh_tokens where user_id = $1`, [userId]);
+    expect(leftoverTokens.rows.length).toBeGreaterThanOrEqual(3);
+    expect(leftoverTokens.rows.every((row) => row.revoked_reason !== null)).toBe(true);
 
     const rebound = await issueCsrf(harness, cookieHeader(changed, second.csrf.cookie));
     const live = await harness.app.request('/api/v1/auth/session', {
@@ -664,7 +707,7 @@ async function insertConsent(
 
 async function insertRefreshToken(
   harness: AuthHarness,
-  options: { userId: string; sessionId: string; clientPk?: string },
+  options: { userId: string; sessionId: string | null; clientPk?: string },
 ): Promise<void> {
   let clientPk = options.clientPk;
   if (clientPk === undefined) {
