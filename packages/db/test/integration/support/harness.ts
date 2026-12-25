@@ -9,6 +9,7 @@ const SQLSTATE = {
   foreignKey: '23503',
   unique: '23505',
   check: '23514',
+  featureNotSupported: '0A000',
   insufficientPrivilege: '42501',
 } as const;
 

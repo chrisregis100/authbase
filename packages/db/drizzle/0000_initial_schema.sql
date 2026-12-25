@@ -77,8 +77,12 @@ CREATE TABLE "oauth_clients" (
 	CONSTRAINT "oauth_clients_client_secret_hash_check" CHECK ("oauth_clients"."client_secret_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "oauth_clients_previous_client_secret_hash_check" CHECK ("oauth_clients"."previous_client_secret_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "oauth_clients_redirect_uris_check" CHECK (cardinality("oauth_clients"."redirect_uris") >= 1),
+	CONSTRAINT "oauth_clients_redirect_uris_no_null_check" CHECK (array_position("oauth_clients"."redirect_uris", NULL) IS NULL),
+	CONSTRAINT "oauth_clients_post_logout_redirect_uris_no_null_check" CHECK (array_position("oauth_clients"."post_logout_redirect_uris", NULL) IS NULL),
 	CONSTRAINT "oauth_clients_allowed_scopes_check" CHECK ("oauth_clients"."allowed_scopes" @> ARRAY['openid']),
+	CONSTRAINT "oauth_clients_allowed_scopes_no_null_check" CHECK (array_position("oauth_clients"."allowed_scopes", NULL) IS NULL),
 	CONSTRAINT "oauth_clients_grant_types_check" CHECK ("oauth_clients"."grant_types" <@ ARRAY['authorization_code', 'refresh_token']),
+	CONSTRAINT "oauth_clients_grant_types_no_null_check" CHECK (array_position("oauth_clients"."grant_types", NULL) IS NULL),
 	CONSTRAINT "oauth_clients_require_pkce_check" CHECK ("oauth_clients"."require_pkce" = true),
 	CONSTRAINT "oauth_clients_require_consent_check" CHECK ("oauth_clients"."is_first_party" = true OR "oauth_clients"."require_consent" = true),
 	CONSTRAINT "oauth_clients_status_check" CHECK ("oauth_clients"."status" IN ('active', 'disabled'))
@@ -133,7 +137,8 @@ CREATE TABLE "consents" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"revoked_at" timestamp with time zone,
 	CONSTRAINT "consents_user_id_client_id_unique" UNIQUE("user_id","client_id"),
-	CONSTRAINT "consents_scopes_check" CHECK (cardinality("consents"."scopes") >= 1)
+	CONSTRAINT "consents_scopes_check" CHECK (cardinality("consents"."scopes") >= 1),
+	CONSTRAINT "consents_scopes_no_null_check" CHECK (array_position("consents"."scopes", NULL) IS NULL)
 );
 --> statement-breakpoint
 CREATE TABLE "signing_keys" (

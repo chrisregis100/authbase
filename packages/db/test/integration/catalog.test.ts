@@ -131,12 +131,16 @@ const SPECIFICATION: Record<string, TableSpec> = {
     ],
     checks: [
       'oauth_clients_allowed_scopes_check',
+      'oauth_clients_allowed_scopes_no_null_check',
       'oauth_clients_client_secret_hash_check',
       'oauth_clients_client_type_check',
       // Beyond the literal text of 5.2: see the note in src/schema/oauth-clients.ts.
       'oauth_clients_grant_types_check',
+      'oauth_clients_grant_types_no_null_check',
+      'oauth_clients_post_logout_redirect_uris_no_null_check',
       'oauth_clients_previous_client_secret_hash_check',
       'oauth_clients_redirect_uris_check',
+      'oauth_clients_redirect_uris_no_null_check',
       'oauth_clients_require_consent_check',
       'oauth_clients_require_pkce_check',
       'oauth_clients_secret_matches_type_check',
@@ -233,7 +237,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
       'FOREIGN KEY (client_id) REFERENCES oauth_clients(id) ON DELETE CASCADE',
     ],
-    checks: ['consents_scopes_check'],
+    checks: ['consents_scopes_check', 'consents_scopes_no_null_check'],
   },
 
   signing_keys: {

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-import { primaryId, timestamptz } from './columns.js';
+import { hasNoNullElement, primaryId, timestamptz } from './columns.js';
 import { oauthClients } from './oauth-clients.js';
 import { users } from './users.js';
 
@@ -27,6 +27,7 @@ export const consents = pgTable(
       .on(table.userId)
       .where(sql`${table.revokedAt} IS NULL`),
     check('consents_scopes_check', sql`cardinality(${table.scopes}) >= 1`),
+    check('consents_scopes_no_null_check', hasNoNullElement(table.scopes)),
   ],
 );
 

@@ -1,7 +1,14 @@
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-import { containsOnly, isOneOf, isSha256Hex, primaryId, timestamptz } from './columns.js';
+import {
+  containsOnly,
+  hasNoNullElement,
+  isOneOf,
+  isSha256Hex,
+  primaryId,
+  timestamptz,
+} from './columns.js';
 import { users } from './users.js';
 
 export const OAUTH_CLIENT_TYPES = ['confidential', 'public'] as const;
@@ -62,12 +69,19 @@ export const oauthClients = pgTable(
       isSha256Hex(table.previousClientSecretHash),
     ),
     check('oauth_clients_redirect_uris_check', sql`cardinality(${table.redirectUris}) >= 1`),
+    check('oauth_clients_redirect_uris_no_null_check', hasNoNullElement(table.redirectUris)),
+    check(
+      'oauth_clients_post_logout_redirect_uris_no_null_check',
+      hasNoNullElement(table.postLogoutRedirectUris),
+    ),
     // 5.2 writes `'openid' = ANY(allowed_scopes)`, which evaluates to NULL, and so
     // passes, for an array such as `{NULL,profile}`. `@>` never evaluates to NULL.
     check('oauth_clients_allowed_scopes_check', sql`${table.allowedScopes} @> ARRAY['openid']`),
+    check('oauth_clients_allowed_scopes_no_null_check', hasNoNullElement(table.allowedScopes)),
     // Not written as a CHECK in 5.2, which only lists the allowed values:
     // added under the 5.1 rule that every enumeration carries an explicit CHECK.
     check('oauth_clients_grant_types_check', containsOnly(table.grantTypes, OAUTH_GRANT_TYPES)),
+    check('oauth_clients_grant_types_no_null_check', hasNoNullElement(table.grantTypes)),
     check('oauth_clients_require_pkce_check', sql`${table.requirePkce} = true`),
     check(
       'oauth_clients_require_consent_check',

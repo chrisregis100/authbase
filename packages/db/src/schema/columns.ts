@@ -33,6 +33,15 @@ export function containsOnly(column: AnyPgColumn, values: readonly string[]): SQ
 }
 
 /**
+ * Body of a `CHECK` constraint that refuses NULL elements in a `text[]` column.
+ * `cardinality` and `@>` accept them, and with one in the array
+ * `value = ANY(column)` evaluates to NULL instead of false.
+ */
+export function hasNoNullElement(column: AnyPgColumn): SQL {
+  return sql`array_position(${column}, NULL) IS NULL`;
+}
+
+/**
  * Body of a `CHECK` constraint for a column that stores a SHA-256 or
  * HMAC-SHA-256 digest in lowercase hexadecimal. It does not prove the value is
  * a digest; it refuses the raw token or secret stored in its place, which is

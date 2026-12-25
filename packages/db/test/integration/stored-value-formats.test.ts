@@ -1,8 +1,8 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 
-import { oauthClients, users } from '../../src/index.js';
-import type { Database } from '../../src/index.js';
+import { consents, oauthClients, users } from '../../src/index.js';
+import type { Database, NewOAuthClient } from '../../src/index.js';
 
 import { PASSWORD_HASH } from './support/crypto-samples.js';
 import {
@@ -11,6 +11,7 @@ import {
   hexDigest,
   insertAuthorizationCode,
   insertClient,
+  insertConsent,
   insertRefreshToken,
   insertSession,
   insertUser,
@@ -19,7 +20,7 @@ import {
 } from './support/fixtures.js';
 import { expectViolation, useDatabase } from './support/harness.js';
 
-// Sections 4.1 and 6 of the Phase 0 security review (findings D-4, X-5).
+// Sections 4.1 and 6 of the Phase 0 security review (findings D-4, D-5, X-5).
 // The database cannot prove that a column holds a digest, but it can refuse
 // what is stored when the hashing step is forgotten: the raw value never has
 // the form of its digest.
@@ -224,6 +225,99 @@ describe('authorization_codes.code_challenge holds an S256 challenge', () => {
       insertAuthorizationCode(db, await insertCodeParents(), { codeChallenge: value }),
       'check',
       'authorization_codes_code_challenge_check',
+    );
+  });
+});
+
+describe('text[] columns hold no NULL element', () => {
+  // `cardinality(...) >= 1` and `@> ARRAY['openid']` are both true for an array
+  // that also holds a NULL element.
+  const withNull = (...values: string[]): string[] => [...values, null as never];
+
+  const CLIENT_ARRAYS: [string, Partial<NewOAuthClient>, string][] = [
+    [
+      'redirect_uris',
+      { redirectUris: withNull('https://rp.example.test/callback') },
+      'oauth_clients_redirect_uris_no_null_check',
+    ],
+    ['redirect_uris', { redirectUris: withNull() }, 'oauth_clients_redirect_uris_no_null_check'],
+    [
+      'post_logout_redirect_uris',
+      { postLogoutRedirectUris: withNull('https://rp.example.test/bye') },
+      'oauth_clients_post_logout_redirect_uris_no_null_check',
+    ],
+    [
+      'post_logout_redirect_uris',
+      { postLogoutRedirectUris: withNull() },
+      'oauth_clients_post_logout_redirect_uris_no_null_check',
+    ],
+    // `allowed_scopes @> ARRAY['openid']` is true for this array.
+    [
+      'allowed_scopes',
+      { allowedScopes: withNull('openid') },
+      'oauth_clients_allowed_scopes_no_null_check',
+    ],
+  ];
+
+  it.each(CLIENT_ARRAYS)('oauth_clients.%s refuses %j', async (_column, overrides, constraint) => {
+    await expectViolation(insertClient(db, overrides), 'check', constraint);
+  });
+
+  // `grant_types <@ ARRAY[...]` is already false for an array with a NULL
+  // element, and PostgreSQL reports the constraints in name order.
+  it.each([[['authorization_code', null]], [[null]]])(
+    'oauth_clients.grant_types refuses %j',
+    async (grantTypes) => {
+      await expectViolation(
+        insertClient(db, { grantTypes: grantTypes as never }),
+        'check',
+        'oauth_clients_grant_types_check',
+      );
+    },
+  );
+
+  it.each([[['openid', null]], [[null]]])('consents.scopes refuses %j', async (scopes) => {
+    await expectViolation(
+      insertConsent(db, await insertTokenParents(), { scopes: scopes as never }),
+      'check',
+      'consents_scopes_no_null_check',
+    );
+  });
+
+  it('refuses a NULL element added by an update', async () => {
+    const parents = await insertTokenParents();
+    const consent = await insertConsent(db, parents);
+
+    await expectViolation(
+      db
+        .update(oauthClients)
+        .set({ redirectUris: sql`array_append(${oauthClients.redirectUris}, NULL)` })
+        .where(eq(oauthClients.id, parents.clientId)),
+      'check',
+      'oauth_clients_redirect_uris_no_null_check',
+    );
+    await expectViolation(
+      db
+        .update(consents)
+        .set({ scopes: sql`array_append(${consents.scopes}, NULL)` })
+        .where(eq(consents.id, consent.id)),
+      'check',
+      'consents_scopes_no_null_check',
+    );
+  });
+
+  it('accepts an empty list of post-logout redirect URIs', async () => {
+    await expect(insertClient(db, { postLogoutRedirectUris: [] })).resolves.toMatchObject({
+      postLogoutRedirectUris: [],
+    });
+  });
+
+  // array_position() does not search multidimensional arrays: the statement
+  // fails with 0A000 instead of a check violation. The row is refused either way.
+  it('refuses a two-dimensional array, with an error that is not a check violation', async () => {
+    await expectViolation(
+      insertClient(db, { allowedScopes: sql`'{{openid,profile}}'::text[]` as never }),
+      'featureNotSupported',
     );
   });
 });
