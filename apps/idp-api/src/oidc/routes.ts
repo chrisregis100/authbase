@@ -20,6 +20,11 @@ import {
 import { loadPublishedSigningKeys, toPublicJwksDocument } from './jwks.js';
 import { getProviderRuntime } from './provider.js';
 import { applyTrustedForwardedHeaders } from './proxy.js';
+import {
+  readIncomingBody,
+  rewriteProviderRequest,
+  type ProviderRequestRewrite,
+} from './request-body.js';
 import { stripUnknownSessionCookies } from './session-cookie.js';
 
 const AUTHORIZE_LIMIT = { limit: 120, windowMs: 60_000 };
@@ -63,14 +68,21 @@ async function handleAuthorize(c: Context<AppEnv>): Promise<Response> {
       await auditDenied(c, 'invalid_request', undefined);
       return redirectErrorPage(c, 'invalid_request');
     }
+    if (c.req.method === 'POST') {
+      return delegateToProvider(c, {
+        method: 'GET',
+        url: c.req.path,
+        body: '',
+      });
+    }
     return delegateToProvider(c);
   }
 
-  const params = await readAuthorizeParams(c);
-  const clientId = params.get('client_id') ?? undefined;
+  const parsed = await readAuthorizeParams(c);
+  const clientId = parsed.params.get('client_id') ?? undefined;
   const client = clientId === undefined ? undefined : await loadAuthorizeClient(c, clientId);
   const decision = evaluateAuthorizeGuards({
-    params,
+    params: parsed.params,
     client,
     env: c.get('env'),
   });
@@ -89,10 +101,21 @@ async function handleAuthorize(c: Context<AppEnv>): Promise<Response> {
     return c.redirect(location, 303);
   }
 
+  if (parsed.body !== undefined) {
+    return delegateToProvider(c, {
+      method: 'GET',
+      url: `/oauth/authorize?${parsed.params.toString()}`,
+      body: '',
+    });
+  }
+
   return delegateToProvider(c);
 }
 
-async function delegateToProvider(c: Context<AppEnv>): Promise<Response> {
+async function delegateToProvider(
+  c: Context<AppEnv>,
+  rewrite?: ProviderRequestRewrite,
+): Promise<Response> {
   const bindings = nodeBindings(c);
   if (bindings === undefined) {
     throw new ApiRequestError('INTERNAL_ERROR');
@@ -113,7 +136,9 @@ async function delegateToProvider(c: Context<AppEnv>): Promise<Response> {
     clientIp: c.get('clientIp'),
   });
 
-  await invokeProvider(runtime.provider.callback(), bindings.incoming, bindings.outgoing);
+  const incoming =
+    rewrite === undefined ? bindings.incoming : rewriteProviderRequest(bindings.incoming, rewrite);
+  await invokeProvider(runtime.provider.callback(), incoming, bindings.outgoing);
   await stripUnknownSessionCookies({
     outgoing: bindings.outgoing,
     cookieSecure: c.get('env').cookieSecure,
@@ -156,17 +181,23 @@ async function loadAuthorizeClient(
   return rows[0];
 }
 
-async function readAuthorizeParams(c: Context<AppEnv>): Promise<URLSearchParams> {
+async function readAuthorizeParams(
+  c: Context<AppEnv>,
+): Promise<{ readonly params: URLSearchParams; readonly body?: string }> {
   const url = new URL(c.req.url);
   if (c.req.method === 'GET') {
-    return url.searchParams;
+    return { params: url.searchParams };
   }
   const contentType = c.req.header('content-type') ?? '';
   if (!contentType.includes('application/x-www-form-urlencoded')) {
-    return url.searchParams;
+    return { params: url.searchParams };
   }
-  const body = await c.req.text();
-  return new URLSearchParams(body);
+  const bindings = nodeBindings(c);
+  if (bindings === undefined) {
+    return { params: url.searchParams };
+  }
+  const body = await readIncomingBody(bindings.incoming);
+  return { params: new URLSearchParams(body), body };
 }
 
 function nodeBindings(c: Context<AppEnv>): HttpBindings | undefined {

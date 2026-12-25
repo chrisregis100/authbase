@@ -147,6 +147,23 @@ describe.skipIf(!infraAvailable)('OIDC authorize engine', () => {
     expect(await interactionKeys(harness)).not.toEqual([]);
   });
 
+  it('creates an interaction for a valid POST authorize request', async () => {
+    const response = await fetch(`${origin}/oauth/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'auth.authbase.local',
+      },
+      body: authorizeQuery().toString(),
+    });
+    expect(response.status).toBeGreaterThanOrEqual(300);
+    expect(response.status).toBeLessThan(400);
+    expect(response.headers.get('location') ?? '').toMatch(/\/login\?interaction=/);
+    expect(await interactionKeys(harness)).not.toEqual([]);
+  });
+
   it('enforces the E10 resume guard before the engine', async () => {
     const started = await authorize(origin, authorizeQuery());
     const location = started.headers.get('location') ?? '';
