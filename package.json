@@ -22,6 +22,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:caddy": "node --test infra/docker/test/caddy-sec16.test.mjs",
+    "test:conformance": "pnpm --filter @authbase/oidc-conformance test",
+    "test:e2e": "pnpm --filter @authbase/e2e test:e2e",
     "dev:infra": "docker compose -f infra/docker/docker-compose.yml up -d --wait",
     "dev:infra:down": "docker compose -f infra/docker/docker-compose.yml down",
     "dev:infra:reset": "docker compose -f infra/docker/docker-compose.yml down --volumes",

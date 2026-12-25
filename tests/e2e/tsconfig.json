@@ -1,0 +1,10 @@
+{
+  "extends": "@authbase/config/tsconfig/node-library.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "jsx": "react-jsx"
+  },
+  "include": ["src", "tests", "*.config.ts"]
+}
