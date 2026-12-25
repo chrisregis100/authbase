@@ -23,4 +23,7 @@ pnpm --filter @authbase/demo-app dev:demo-app-1
 pnpm --filter @authbase/demo-app dev:demo-app-2
 ```
 
+`pnpm --filter @authbase/demo-app dev` loads `.env.demo-app-1` when that file exists. Use
+`dev:demo-app-2` for the second instance.
+
 The process binds `0.0.0.0:$PORT` and validates the environment with Zod before listening.

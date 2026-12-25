@@ -10,8 +10,8 @@
   "scripts": {
     "build": "next build",
     "dev": "tsx src/server/index.ts",
-    "dev:demo-app-1": "NEXT_DIST_DIR=.next-3001 tsx --env-file=.env.demo-app-1 src/server/index.ts",
-    "dev:demo-app-2": "NEXT_DIST_DIR=.next-3002 tsx --env-file=.env.demo-app-2 src/server/index.ts",
+    "dev:demo-app-1": "PORT=3001 NEXT_DIST_DIR=.next-3001 tsx src/server/index.ts",
+    "dev:demo-app-2": "PORT=3002 NEXT_DIST_DIR=.next-3002 tsx src/server/index.ts",
     "start": "tsx src/server/index.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",

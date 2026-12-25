@@ -2,7 +2,8 @@ import { getServerSession } from '@authbase/sdk/next';
 
 import { getAuthRuntime } from '@/lib/auth';
 import { isCrossSiteRequest, jsonResponse, redirectResponse, requestOrigin } from '@/lib/http';
-import { buildSessionPayload, clearSessionCookies, writeSessionCookies } from '@/lib/rp-session';
+import { refreshDemoSession } from '@/lib/refresh-session';
+import { clearSessionCookies, writeSessionCookies } from '@/lib/rp-session';
 
 export async function POST(request: Request): Promise<Response> {
   if (isCrossSiteRequest(request)) {
@@ -22,42 +23,53 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse(400, { error: 'refresh_token_missing' });
   }
 
-  try {
-    const tokens = await client.refreshTokens(session.tokens.refreshToken);
-    await client.verifyAccessToken(tokens.accessToken);
-    const user = await client.verifyIdToken(tokens.idToken);
-    const payload = buildSessionPayload(tokens, user, Math.floor(Date.now() / 1000));
+  const outcome = await refreshDemoSession({
+    client,
+    refreshToken: session.tokens.refreshToken,
+    user: session.user,
+  });
+  const accept = request.headers.get('accept') ?? '';
+  const wantsHtml = accept.includes('text/html');
+
+  if (outcome.kind === 'ok') {
     const cookies = writeSessionCookies({
       requestUrl: request.url,
       cookiePrefix: env.cookiePrefix,
       sessionSecret: env.sessionSecret,
-      payload,
+      payload: outcome.payload,
       cookieHeader: request.headers.get('cookie'),
     });
-    const accept = request.headers.get('accept') ?? '';
-    if (accept.includes('text/html')) {
+    if (wantsHtml) {
       return redirectResponse(new URL('/dashboard', requestOrigin(request)).toString(), cookies);
     }
     return jsonResponse(
       200,
       {
-        user: payload.user,
-        expiresAt: payload.tokens.expiresAt,
+        user: outcome.payload.user,
+        expiresAt: outcome.payload.tokens.expiresAt,
       },
       cookies,
     );
-  } catch {
-    const cookies = clearSessionCookies({
-      requestUrl: request.url,
-      cookiePrefix: env.cookiePrefix,
-      cookieHeader: request.headers.get('cookie'),
-    });
-    const accept = request.headers.get('accept') ?? '';
-    if (accept.includes('text/html')) {
-      const home = new URL('/', requestOrigin(request));
-      home.searchParams.set('error', 'invalid_grant');
-      return redirectResponse(home.toString(), cookies);
-    }
-    return jsonResponse(401, { error: 'invalid_grant' }, cookies);
   }
+
+  if (outcome.kind === 'transient') {
+    if (wantsHtml) {
+      const dashboard = new URL('/dashboard', requestOrigin(request));
+      dashboard.searchParams.set('error', 'refresh_unavailable');
+      return redirectResponse(dashboard.toString());
+    }
+    return jsonResponse(503, { error: 'refresh_unavailable' });
+  }
+
+  const cookies = clearSessionCookies({
+    requestUrl: request.url,
+    cookiePrefix: env.cookiePrefix,
+    cookieHeader: request.headers.get('cookie'),
+  });
+  if (wantsHtml) {
+    const home = new URL('/', requestOrigin(request));
+    home.searchParams.set('error', 'invalid_grant');
+    return redirectResponse(home.toString(), cookies);
+  }
+  return jsonResponse(401, { error: 'invalid_grant' }, cookies);
 }

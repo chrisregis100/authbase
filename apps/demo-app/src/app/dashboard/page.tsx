@@ -8,8 +8,13 @@ import { getAuthRuntime } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string }>;
+}) {
   const env = loadEnv();
+  const params = await searchParams;
   const session = await getServerSession({
     sessionSecret: env.sessionSecret,
     cookiePrefix: env.cookiePrefix,
@@ -62,6 +67,12 @@ export default async function DashboardPage() {
       <p className="mt-2 text-sm text-slate-600">
         Claims vérifiés côté serveur via <code>@authbase/sdk</code>.
       </p>
+      {params.error === 'refresh_unavailable' ? (
+        <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Le rafraîchissement des jetons est temporairement indisponible. La session locale est
+          conservée.
+        </p>
+      ) : null}
       <dl className="mt-6 divide-y divide-slate-100">
         {rows.map(([label, value]) => (
           <div key={label} className="grid grid-cols-3 gap-3 py-2 text-sm">
