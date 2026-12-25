@@ -23,9 +23,8 @@ async function logout(request: Request): Promise<Response> {
     cookiePrefix: env.cookiePrefix,
     request,
   });
-  const response = await handlers.logout(request);
-  if (session !== null && response.status < 400) {
+  if (session !== null) {
     markSessionLoggedOut(session.user.sid, session.tokens.refreshToken);
   }
-  return response;
+  return handlers.logout(request);
 }

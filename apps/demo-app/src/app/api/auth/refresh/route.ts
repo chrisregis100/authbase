@@ -60,7 +60,11 @@ export async function POST(request: Request): Promise<Response> {
     user: session.user,
   });
 
-  if (outcome.kind === 'ok' && !isSessionLoggedOut(session.user.sid)) {
+  if (
+    outcome.kind === 'ok' &&
+    !isSessionLoggedOut(session.user.sid) &&
+    !isRefreshTokenLoggedOut(session.tokens.refreshToken)
+  ) {
     const cookies = writeSessionCookies({
       requestUrl: request.url,
       cookiePrefix: env.cookiePrefix,

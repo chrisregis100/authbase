@@ -171,6 +171,9 @@ describe('refreshDemoSession', () => {
     await expect(
       refreshDemoSession({ client, refreshToken: 'refresh-new-login', user: USER }),
     ).resolves.toMatchObject({ kind: 'ok' });
+    await expect(
+      refreshDemoSession({ client, refreshToken: 'refresh-current', user: USER }),
+    ).resolves.toEqual({ kind: 'invalid_grant' });
     expect(refreshTokens).toHaveBeenCalledTimes(1);
   });
 

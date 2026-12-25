@@ -40,7 +40,12 @@ export async function refreshDemoSession(input: {
   const key = hashToken(input.refreshToken);
   const cached = readRecentRotation(key);
   if (cached !== undefined) {
-    if (isSessionLoggedOut(cached.user.sid)) {
+    if (
+      isRefreshTokenLoggedOut(input.refreshToken) ||
+      isSessionLoggedOut(cached.user.sid) ||
+      (cached.tokens.refreshToken !== undefined &&
+        isRefreshTokenLoggedOut(cached.tokens.refreshToken))
+    ) {
       return { kind: 'invalid_grant' };
     }
     return { kind: 'ok', payload: cached };
@@ -68,6 +73,12 @@ export function markSessionLoggedOut(sid: string, refreshToken?: string): void {
   }
   for (const [key, cached] of recentRotations) {
     if (cached.payload.user.sid === sid) {
+      if (cached.payload.tokens.refreshToken !== undefined) {
+        loggedOutRefreshTokens.set(
+          hashToken(cached.payload.tokens.refreshToken),
+          Date.now() + LOGOUT_GRACE_MS,
+        );
+      }
       recentRotations.delete(key);
     }
   }
@@ -148,6 +159,14 @@ async function rotateSession(
   } catch {
     // The refresh token has already rotated. Keep the new tokens even if
     // verification is temporarily unavailable.
+  }
+
+  if (
+    isRefreshTokenLoggedOut(input.refreshToken) ||
+    isSessionLoggedOut(input.user.sid) ||
+    (tokens.refreshToken !== undefined && isRefreshTokenLoggedOut(tokens.refreshToken))
+  ) {
+    return { kind: 'invalid_grant' };
   }
 
   const payload = buildSessionPayload(tokens, user, nowSec);
