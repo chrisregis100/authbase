@@ -164,6 +164,7 @@ export async function loginWithPassword(
   input: LoginRequest,
   audit: AuditContext,
   currentSessionToken: string | undefined,
+  options: { readonly viaInteraction?: boolean } = {},
 ): Promise<{ user: SessionUser; created: CreatedSession }> {
   const email = normalizeEmail(input.email);
   const user = await findUserByEmail(deps.db, email);
@@ -267,7 +268,7 @@ export async function loginWithPassword(
       {
         eventType: 'auth.login_success',
         outcome: 'success',
-        metadata: { amr: ['pwd'], rememberMe, viaInteraction: false },
+        metadata: { amr: ['pwd'], rememberMe, viaInteraction: options.viaInteraction === true },
         actorUserId: user.id,
         targetUserId: user.id,
         sessionId: sessionCreated.session.id,

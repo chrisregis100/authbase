@@ -51,6 +51,41 @@ export async function deleteOidcGrantsForClient(options: {
   }
 }
 
+/**
+ * Deletes Grant and RefreshToken records for every account of one public
+ * `client_id`. Used when an administrator deletes or disables a client.
+ */
+export async function deleteOidcArtifactsForClient(options: {
+  readonly redis: Redis;
+  readonly clientId: string;
+}): Promise<void> {
+  const grantIds = new Set<string>();
+  await scanPrefixedKeys(options.redis, `${GRANT_KEY_PREFIX}*`, async (key, raw) => {
+    const payload = parsePayload(raw);
+    if (payload?.clientId !== options.clientId) {
+      return;
+    }
+    const grantId = key.slice(GRANT_KEY_PREFIX.length);
+    grantIds.add(grantId);
+    await options.redis.del(key);
+  });
+
+  await scanPrefixedKeys(options.redis, `${REFRESH_TOKEN_KEY_PREFIX}*`, async (key, raw) => {
+    const payload = parsePayload(raw);
+    if (payload?.clientId !== options.clientId) {
+      return;
+    }
+    await options.redis.del(key);
+    if (typeof payload.grantId === 'string' && payload.grantId.length > 0) {
+      grantIds.add(payload.grantId);
+    }
+  });
+
+  for (const grantId of grantIds) {
+    await options.redis.del(`${GRANT_INDEX_PREFIX}${grantId}`);
+  }
+}
+
 async function scanPrefixedKeys(
   redis: Redis,
   match: string,

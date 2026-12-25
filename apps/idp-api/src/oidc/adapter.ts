@@ -70,7 +70,7 @@ export class OidcAdapter implements Adapter {
     if (this.#name === 'Session') {
       return this.#findSession(id);
     }
-    return this.#readPayload(this.#storageId(id), id);
+    return this.#restoreJti(await this.#readPayload(this.#storageId(id), id), id);
   }
 
   findByUserCode(): Promise<undefined> {
@@ -89,7 +89,7 @@ export class OidcAdapter implements Adapter {
     if (payload === undefined) {
       return undefined;
     }
-    return payload;
+    return this.#restoreJti(payload, HASHED_MODELS.has(this.#name) ? undefined : storageId);
   }
 
   async consume(id: string): Promise<void> {
@@ -199,6 +199,22 @@ export class OidcAdapter implements Adapter {
         await this.#deps.redis.expire(this.#grantKey(grantId), ttl);
       }
     }
+  }
+
+  #restoreJti(
+    payload: AdapterPayload | undefined,
+    jti: string | undefined,
+  ): AdapterPayload | undefined {
+    if (payload === undefined) {
+      return undefined;
+    }
+    if (typeof payload.jti === 'string' && payload.jti.length > 0) {
+      return payload;
+    }
+    if (jti === undefined || jti.length === 0) {
+      return payload;
+    }
+    return { ...payload, jti };
   }
 
   async #readPayload(

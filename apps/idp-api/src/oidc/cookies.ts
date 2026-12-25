@@ -36,37 +36,49 @@ export function cookieOccurrences(header: string | undefined, name: string): str
 }
 
 /**
- * Verifies a Keygrip (`sha1` / url-safe base64) signature used by `oidc-provider`
- * short cookies and returns the unsigned payload.
+ * Reads a Keygrip short cookie as issued by `oidc-provider` / the `cookies`
+ * package: `name=value` plus `name.sig=HMAC-SHA1(name=value)`.
  */
-export function unsignCookieValue(raw: string, secrets: readonly string[]): string | undefined {
-  const separator = raw.lastIndexOf('.');
-  if (separator <= 0 || separator === raw.length - 1) {
+export function readKeygripCookie(
+  header: string | undefined,
+  name: string,
+  secrets: readonly string[],
+): string | undefined {
+  const values = cookieOccurrences(header, name);
+  const signatures = cookieOccurrences(header, `${name}.sig`);
+  if (values.length !== 1 || signatures.length !== 1) {
     return undefined;
   }
-  const value = raw.slice(0, separator);
-  const digest = raw.slice(separator + 1);
+  const value = values[0] ?? '';
+  const signature = signatures[0] ?? '';
+  if (value.length === 0 || signature.length === 0) {
+    return undefined;
+  }
   for (const secret of secrets) {
-    if (constantTimeEqual(digest, signCookieValue(value, secret))) {
+    if (constantTimeEqual(signature, signKeygripCookie(name, value, secret))) {
       return value;
     }
   }
   return undefined;
 }
 
-export function signCookieValue(value: string, secret: string): string {
+export function signKeygripCookie(name: string, value: string, secret: string): string {
   return createHmac('sha1', secret)
-    .update(value)
+    .update(`${name}=${value}`)
     .digest('base64')
     .replaceAll('/', '_')
     .replaceAll('+', '-')
     .replaceAll('=', '');
 }
 
-export function signedCookie(value: string, secrets: readonly string[]): string {
+export function keygripCookieHeader(
+  name: string,
+  value: string,
+  secrets: readonly string[],
+): string {
   const secret = secrets[0];
   if (secret === undefined) {
     throw new Error('cookie signing secret missing');
   }
-  return `${value}.${signCookieValue(value, secret)}`;
+  return `${name}=${value}; ${name}.sig=${signKeygripCookie(name, value, secret)}`;
 }
