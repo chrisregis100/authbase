@@ -1,0 +1,21 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york-v4",
+  "rsc": true,
+  "tsx": true,
+  "tailwind": {
+    "config": "",
+    "css": "src/styles/tokens.css",
+    "baseColor": "neutral",
+    "cssVariables": true,
+    "prefix": ""
+  },
+  "aliases": {
+    "components": "@authbase/ui",
+    "utils": "@authbase/ui",
+    "ui": "@authbase/ui",
+    "lib": "@authbase/ui",
+    "hooks": "@authbase/ui"
+  },
+  "iconLibrary": "lucide"
+}
