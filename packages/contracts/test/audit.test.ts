@@ -815,7 +815,8 @@ describe('secrets cannot enter audit metadata', () => {
   it('redacts a JWT shorter than 43 characters, and a JWT in a public identifier', () => {
     const unsigned = `${base64url(JSON.stringify({ alg: 'none' }))}.${base64url('{}')}.`;
     expect(unsigned.length).toBeLessThan(43);
-    expect(redactSecrets(`x${unsigned}`)).toBe(`x${AUDIT_REDACTED}`);
+    expect(redactSecrets(`x${unsigned}`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`see ${unsigned}`)).toBe(`see ${AUDIT_REDACTED}`);
     const created = { kid: `x${JWT}`, algorithm: 'RS256', toStatus: 'next' };
     expect(AUDIT_EVENT_METADATA_SCHEMAS['admin.jwks_key_created'].safeParse(created).success).toBe(
       false,
@@ -836,6 +837,53 @@ describe('secrets cannot enter audit metadata', () => {
     ]) {
       expect(redactSecrets(value)).toBe(value);
     }
+    expect(redactSecrets(`ﬁnal ${CLIENT_SECRET}`)).toBe(`ﬁnal ${AUDIT_REDACTED}`);
+  });
+
+  /**
+   * The plain writing can hide a secret as well as reveal one: a character that becomes a letter
+   * or a digit, or an invisible one that disappears, glues what follows to a TOTP secret, which
+   * then has 33 characters. A secret found in one writing stays redacted in the other.
+   */
+  it.each([
+    ['a superscript digit', '\u00B2'],
+    ['a fullwidth letter', 'ｘ'],
+    ['a zero-width space and a letter', '\u200Bx'],
+    ['a soft hyphen and a digit', '\u00AD7'],
+  ])('redacts a secret as written even when %s hides it in the plain writing', (_label, glue) => {
+    const hidden = `${TOTP_SECRET}${glue}`;
+    expect(redactSecrets(hidden)).not.toContain(TOTP_SECRET);
+    for (const revealedInPlainWriting of [
+      fullwidth(CLIENT_SECRET),
+      fullwidth(TOTP_LOWERCASE),
+      withInvisible(OPAQUE_TOKEN, '\u200B'),
+      fullwidth(LONG_JWT),
+    ]) {
+      for (const text of [
+        `${hidden} ${revealedInPlainWriting}`,
+        `${revealedInPlainWriting} ${hidden}`,
+        `${Array.from(glue).reverse().join('')}${TOTP_SECRET} ${revealedInPlainWriting}`,
+      ]) {
+        const redacted = redactSecrets(text);
+        expect(redacted).not.toContain(TOTP_SECRET);
+        expect(redacted).not.toContain(OPAQUE_TOKEN.slice(9));
+        expect(redacted).not.toContain(fullwidth(OPAQUE_TOKEN));
+        expect(redacted).not.toContain(TOTP_LOWERCASE);
+        expect(redacted).not.toContain(LONG_JWT_PAYLOAD);
+        expect(redactSecrets(redacted)).toBe(redacted);
+      }
+    }
+  });
+
+  it('redacts with a secret the token characters glued to it', () => {
+    expect(redactSecrets(`totp_${TOTP_LOWERCASE}`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`${TOTP_SECRET}-v2`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`(${TOTP_SECRET})...`)).toBe(`(${AUDIT_REDACTED})...`);
+    expect(redactSecrets(`${TOTP_SECRET}======`)).toBe(`${AUDIT_REDACTED}======`);
+    // A client secret cut by an invisible character: its end would have 41 characters.
+    expect(redactSecrets(`see ${withInvisible(CLIENT_SECRET, '\u200B')}.`)).toBe(
+      `see ${AUDIT_REDACTED}.`,
+    );
   });
 
   it('keeps, by design, what it cannot tell from an ordinary text', () => {
@@ -909,6 +957,8 @@ describe('secrets cannot enter audit metadata', () => {
       'authorization: ',
       'abcd ',
       'abcdefgh-',
+      '[REDACTE',
+      'a[REDACTED]',
       '%FF%41',
       '%3',
       '.',
@@ -1022,6 +1072,30 @@ describe('a value chosen outside AuthBase cannot keep an event out of the log', 
     expect(parse(`/admin/${encodeURIComponent(fullwidth(CLIENT_SECRET))}/keys`)).toBe(
       redactedSegment,
     );
+  });
+
+  it('redacts a secret of the path as received even when decoding hides it', () => {
+    const parse = (path: string) =>
+      parseAuditMetadata('admin.access_denied', { path, reason: 'insufficient_role' }).path;
+    // `%41` is a letter: decoded, the TOTP secret has 33 characters.
+    const hidden = `${TOTP_SECRET}%41`;
+    expect(parse(`/admin/${hidden}`)).not.toContain(TOTP_SECRET);
+    for (const revealedByDecoding of [
+      RECOVERY_CODE.replace('-', '%20'),
+      grouped(TOTP_LOWERCASE, 4, '%20'),
+      encodeURIComponent(fullwidth(CLIENT_SECRET)),
+    ]) {
+      for (const path of [
+        `/admin/${hidden}/${revealedByDecoding}`,
+        `/admin/${revealedByDecoding}/${hidden}`,
+      ]) {
+        const recorded = parse(path);
+        expect(recorded, path).not.toContain(TOTP_SECRET);
+        expect(recorded, path).not.toContain(TOTP_LOWERCASE.slice(0, 4));
+        expect(recorded, path).not.toContain(RECOVERY_CODE.slice(0, 5));
+        expect(recorded, path).not.toContain(OPAQUE_TOKEN.slice(0, 20));
+      }
+    }
   });
 
   it('records a path as received when decoding it reveals no secret', () => {

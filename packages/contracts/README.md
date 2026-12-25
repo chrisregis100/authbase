@@ -200,9 +200,13 @@ AuthBase produces:
 | TOTP code             | `123456`, `123 456`, `123-456`, between quotes or other punctuation                                                                                                                                                                      |
 | Recovery code         | In any case, with a hyphen, a space or nothing in the middle, with the letters Crockford base32 reads as digits (`O`, `I`, `L`), between quotes or other punctuation                                                                     |
 
-The path of `admin.access_denied` is read as received and percent-decoded. When a secret only shows
-in the plain writing of a text or in the decoded path, that writing is the one recorded, redacted;
-otherwise the text is recorded as it was written.
+A text is redacted as it is written, then read again in its plain writing (NFKC, without invisible
+characters); the path of `admin.access_denied` is redacted as received, then read again
+percent-decoded. A secret found in either reading is redacted, since the second writing can hide a
+secret the first one shows as well as reveal one. The text is recorded as it was written, unless
+the second reading reveals a secret: that writing is then the one recorded, redacted. The token
+characters glued to a redacted secret are redacted with it: `totp_<secret>` is recorded
+`[REDACTED]`.
 
 What this costs: a public value that shares one of these writings is redacted too.
 
@@ -220,6 +224,7 @@ What is not recognized, because nothing tells it from an ordinary text:
 
 - a TOTP code or a recovery code inside a longer text (`code 204715 refused`), and a recovery code
   of ten letters without any digit written in one piece;
+- a TOTP secret glued to other letters or digits, which makes a word of 33 to 42 characters;
 - a secret cut in pieces by blank characters other than the groups above, or re-encoded: a TOTP
   secret in hexadecimal has the 40 characters of a SHA-1, a token in standard base64 is cut by
   its `+` and `/` as a path is by its slashes, a text percent-encoded twice has no shape;

@@ -183,6 +183,34 @@ function isWholeValueSecret(value: string): boolean {
   return WHOLE_VALUE_SHAPES.some((shape) => shape.test(whole));
 }
 
+const GLUED_TO_REDACTED = /(?:[A-Za-z0-9_.~-]|\[REDACTED\])+/g;
+const TOKEN_PUNCTUATION = '._~-';
+
+/**
+ * Redacts the token characters glued to a redacted secret: they may be the rest of it, which a
+ * pattern left out or which only touches it once the text is read in another writing. The
+ * punctuation at both ends is kept.
+ */
+function redactGlued(text: string): string {
+  if (!text.includes(AUDIT_REDACTED)) {
+    return text;
+  }
+  return text.replace(GLUED_TO_REDACTED, (group) => {
+    if (!group.includes(AUDIT_REDACTED)) {
+      return group;
+    }
+    let start = 0;
+    let end = group.length;
+    while (start < end && TOKEN_PUNCTUATION.includes(group.charAt(start))) {
+      start += 1;
+    }
+    while (end > start && TOKEN_PUNCTUATION.includes(group.charAt(end - 1))) {
+      end -= 1;
+    }
+    return `${group.slice(0, start)}${AUDIT_REDACTED}${group.slice(end)}`;
+  });
+}
+
 function redactAsWritten(value: string, ambiguousShapes: boolean): string {
   if (ambiguousShapes && isWholeValueSecret(value)) {
     return AUDIT_REDACTED;
@@ -194,7 +222,8 @@ function redactAsWritten(value: string, ambiguousShapes: boolean): string {
   if (ambiguousShapes) {
     redacted = redacted.replace(TOTP_SECRET, `$1${AUDIT_REDACTED}`);
   }
-  return redacted.replace(TOKEN_RUN, (run) => redactTokenRun(run, ambiguousShapes));
+  redacted = redacted.replace(TOKEN_RUN, (run) => redactTokenRun(run, ambiguousShapes));
+  return redactGlued(redacted);
 }
 
 const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
@@ -209,18 +238,30 @@ function plainWriting(value: string): string {
 }
 
 /**
- * Redacts a text. A secret is searched in the text as it is written and in its plain writing;
- * when only the latter reveals one, the plain writing is what is returned, redacted.
+ * Redacts a text in two readings, `read` then `read` again on `rewrite` of the result, so that a
+ * secret found in either one is redacted: a second writing can hide a secret the first shows, by
+ * gluing a character to it, as well as reveal one. The result keeps the first writing unless
+ * the second reveals a secret.
  */
-function redact(value: string, ambiguousShapes: boolean): string {
-  const plain = plainWriting(value);
-  if (plain !== value) {
-    const redacted = redactAsWritten(plain, ambiguousShapes);
-    if (redacted !== plain) {
-      return redacted;
-    }
+function redactInBothWritings(
+  value: string,
+  rewrite: (text: string) => string,
+  read: (text: string) => string,
+): string {
+  const redacted = read(value);
+  const rewritten = rewrite(redacted);
+  if (rewritten === redacted) {
+    return redacted;
   }
-  return redactAsWritten(value, ambiguousShapes);
+  const redactedRewritten = read(rewritten);
+  return redactedRewritten === rewritten ? redacted : redactedRewritten;
+}
+
+/** Redacts a text as it is written, then in its plain writing. */
+function redact(value: string, ambiguousShapes: boolean): string {
+  return redactInBothWritings(value, plainWriting, (text) =>
+    redactAsWritten(text, ambiguousShapes),
+  );
 }
 
 /**
@@ -393,16 +434,18 @@ function redactPath(path: string): string {
 }
 
 /**
- * Path of the refused request. The query string and the fragment are never recorded. A secret is
- * searched in the path as received and once percent-decoded; when only the latter reveals one,
- * the decoded path is what is recorded, redacted.
+ * Path of the refused request. The query string and the fragment are never recorded. The path is
+ * redacted as received, then percent-decoded; when decoding reveals a secret, the decoded path is
+ * what is recorded, redacted.
  */
 const RequestPathSchema = z.string().overwrite((path) => {
   const end = path.search(/[?#]/);
   const received = storable(end === -1 ? path : path.slice(0, end));
-  const decoded = storable(percentDecoded(received));
-  const redactedDecoded = redactPath(decoded);
-  const recorded = redactedDecoded === decoded ? redactPath(received) : redactedDecoded;
+  const recorded = redactInBothWritings(
+    received,
+    (text) => storable(percentDecoded(text)),
+    redactPath,
+  );
   return truncate(recorded, PATH_MAX_LENGTH);
 });
 
