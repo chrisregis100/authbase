@@ -42,11 +42,45 @@ export async function apiPost<T>(
   body: unknown,
   parse: (value: unknown) => T,
 ): Promise<ApiResult<T>> {
+  return mutate('POST', path, body, parse);
+}
+
+export async function apiPatch<T>(
+  path: string,
+  body: unknown,
+  parse: (value: unknown) => T,
+): Promise<ApiResult<T>> {
+  return mutate('PATCH', path, body, parse);
+}
+
+export async function apiDelete<T>(
+  path: string,
+  parse: (value: unknown) => T,
+): Promise<ApiResult<T>> {
   const csrf = await ensureCsrfToken();
   return request(
     path,
     {
-      method: 'POST',
+      method: 'DELETE',
+      headers: {
+        [CSRF_HEADER_NAME]: csrf,
+      },
+    },
+    parse,
+  );
+}
+
+async function mutate<T>(
+  method: 'POST' | 'PATCH',
+  path: string,
+  body: unknown,
+  parse: (value: unknown) => T,
+): Promise<ApiResult<T>> {
+  const csrf = await ensureCsrfToken();
+  return request(
+    path,
+    {
+      method,
       headers: {
         'content-type': 'application/json',
         [CSRF_HEADER_NAME]: csrf,

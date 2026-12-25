@@ -23,8 +23,8 @@ async function main(): Promise<void> {
   const dev = env.nodeEnv !== 'production';
   const app = next({ dev, hostname: env.host, port: env.port });
   const handle = app.getRequestHandler();
-  const upgradeHandler = app.getUpgradeHandler();
   await app.prepare();
+  const upgradeHandler = app.getUpgradeHandler();
 
   const server = createServer((req, res) => {
     const resolved = resolveAndApplyClient(req, env);

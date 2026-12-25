@@ -31,13 +31,15 @@ import { apiGet, apiPost, refreshCsrfToken } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 import { initialLoginScreen, type LoginScreen } from '@/lib/login-screen';
 import { INVALID_CREDENTIALS_MESSAGE } from '@/lib/messages';
-import { interactionQuery, isSafeInteractionResume } from '@/lib/safe-redirect';
+import { interactionQuery, isSafeInteractionResume, safeReturnTo } from '@/lib/safe-redirect';
 
 interface LoginFormProps {
   interactionUid?: string;
+  returnTo?: string;
 }
 
-export function LoginForm({ interactionUid }: LoginFormProps) {
+export function LoginForm({ interactionUid, returnTo }: LoginFormProps) {
+  const portalHome = safeReturnTo(returnTo) ?? '/account/profile';
   const parsedUid =
     interactionUid === undefined ? undefined : InteractionUidSchema.safeParse(interactionUid);
   const uid = parsedUid?.success === true ? parsedUid.data : undefined;
@@ -104,7 +106,7 @@ export function LoginForm({ interactionUid }: LoginFormProps) {
         return;
       }
       if (session.ok && session.data.authenticated) {
-        window.location.assign('/account/profile');
+        window.location.assign(portalHome);
         return;
       }
       setScreen('form');
@@ -114,7 +116,7 @@ export function LoginForm({ interactionUid }: LoginFormProps) {
     return () => {
       cancelled = true;
     };
-  }, [invalidInteraction, uid]);
+  }, [invalidInteraction, portalHome, uid]);
 
   const handleSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -179,7 +181,7 @@ export function LoginForm({ interactionUid }: LoginFormProps) {
         return;
       }
       await refreshCsrfToken().catch(() => undefined);
-      window.location.assign('/account/profile');
+      window.location.assign(portalHome);
     } finally {
       setIsSubmitting(false);
     }
