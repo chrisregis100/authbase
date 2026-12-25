@@ -68,6 +68,21 @@ function decodedHost(hostPort: string): string | undefined {
   return decoded === undefined ? undefined : stripBrackets(decoded);
 }
 
+/**
+ * Database path written in the URL. Undefined when the URL leaves the database
+ * out, including an empty path: node-postgres then fills `client.database`
+ * from PGDATABASE or the user name, and an "@" in that value is not a
+ * truncated password.
+ */
+function writtenDatabasePath(tail: string): string | undefined {
+  if (!tail.startsWith('/')) {
+    return undefined;
+  }
+  const end = tail.slice(1).search(/[?#]/);
+  const path = end === -1 ? tail.slice(1) : tail.slice(1, end + 1);
+  return path === '' ? undefined : path;
+}
+
 function queryHasHostParam(rest: string): boolean {
   const queryStart = rest.indexOf('?');
   if (queryStart === -1) {
@@ -377,10 +392,15 @@ function passwordLeaksPastAuthority(url: string, client: pg.Client): boolean {
     }
   }
 
-  // 2. The database must not carry a leftover "@/...", "@host:port",
-  // "@host/database" without userinfo, or "@other-host". A leftover host equal
-  // to client.host is ignored only when the authority already contained "@".
-  if (atSignsLookLikeAnotherHost(client.database ?? '', clientHost, authorityHasUserinfo)) {
+  // 2. A database written in the URL must not carry a leftover "@/...",
+  // "@host:port", "@host/database" without userinfo, or "@other-host". A
+  // leftover host equal to client.host is ignored only when the authority
+  // already contained "@". Skip this when the URL omits the database:
+  // client.database then comes from PGDATABASE or the user name.
+  if (
+    writtenDatabasePath(tail) !== undefined &&
+    atSignsLookLikeAnotherHost(client.database ?? '', clientHost, authorityHasUserinfo)
+  ) {
     return true;
   }
 
