@@ -197,32 +197,80 @@ function hostTokenAfterAt(text: string): string {
 }
 
 /**
- * True when `text` contains `@/` or `@` followed by a host-like name that is
- * not the host the client will dial.
+ * True when `after` (the text just past `@`) starts with `host:port`.
+ * A numeric port is the shape of a connection target, including a single-label
+ * host. Database names such as `db@name` have no port and stay accepted.
  */
-function atSignsLookLikeAnotherHost(text: string, clientHost: string): boolean {
+function atFollowedByHostPort(after: string): boolean {
+  if (after.startsWith('[')) {
+    const close = after.indexOf(']');
+    return close !== -1 && /^:\d+/.test(after.slice(close + 1));
+  }
+  const colon = after.search(/[:/?#&]/);
+  if (colon <= 0) {
+    return /^:\d+/.test(after);
+  }
+  return after[colon] === ':' && /^\d+/.test(after.slice(colon + 1));
+}
+
+/**
+ * A leftover host that equals `client.host` is harmless only when the authority
+ * already had userinfo. Without that `@`, `client.host` is the user name or the
+ * default host, so a matching leftover is the real target of a truncated URL.
+ */
+function leftoverHostMatchesClient(
+  token: string,
+  decoded: string,
+  clientHost: string,
+  authorityHasUserinfo: boolean,
+): boolean {
+  if (!authorityHasUserinfo) {
+    return false;
+  }
+  return hostsEqual(decoded, clientHost) || hostsEqual(stripBrackets(token), clientHost);
+}
+
+function leftoverAtLooksLikeHost(
+  after: string,
+  clientHost: string,
+  authorityHasUserinfo: boolean,
+): boolean {
+  if (after.startsWith('/') || atFollowedByHostPort(after)) {
+    return true;
+  }
+  const token = hostTokenAfterAt(after);
+  const decoded = decodedHost(token) ?? stripBrackets(token);
+  return (
+    (resemblesHost(token) || resemblesHost(decoded)) &&
+    !leftoverHostMatchesClient(token, decoded, clientHost, authorityHasUserinfo)
+  );
+}
+
+/**
+ * True when `text` contains `@/`, `@host:port`, or `@` followed by a host-like
+ * name that is not a harmless leftover of a URL whose authority already had `@`.
+ */
+function atSignsLookLikeAnotherHost(
+  text: string,
+  clientHost: string,
+  authorityHasUserinfo: boolean,
+): boolean {
   for (let index = 0; index < text.length; index += 1) {
     if (text[index] !== '@') {
       continue;
     }
-    const after = text.slice(index + 1);
-    if (after.startsWith('/')) {
-      return true;
-    }
-    const token = hostTokenAfterAt(after);
-    const decoded = decodedHost(token) ?? stripBrackets(token);
-    if (
-      (resemblesHost(token) || resemblesHost(decoded)) &&
-      !hostsEqual(decoded, clientHost) &&
-      !hostsEqual(stripBrackets(token), clientHost)
-    ) {
+    if (leftoverAtLooksLikeHost(text.slice(index + 1), clientHost, authorityHasUserinfo)) {
       return true;
     }
   }
   return false;
 }
 
-function tailHasBareAtHost(tail: string, clientHost: string): boolean {
+function tailHasBareAtHost(
+  tail: string,
+  clientHost: string,
+  authorityHasUserinfo: boolean,
+): boolean {
   if (!tail.startsWith('?') && !tail.startsWith('#')) {
     return false;
   }
@@ -244,21 +292,18 @@ function tailHasBareAtHost(tail: string, clientHost: string): boolean {
       if (segment[index] !== '@') {
         continue;
       }
-      // An "@" after "=" sits in a parameter value, not in a leaked host.
-      if (segment.slice(0, index).includes('=')) {
+      const after = segment.slice(index + 1);
+      // An "@" after "=" sits in a parameter value, unless what follows is
+      // itself a connection remainder (`@host:port` or `@/`). A leaked password
+      // can contain both "?" and "=", so "=" alone does not prove a parameter.
+      if (
+        segment.slice(0, index).includes('=') &&
+        !after.startsWith('/') &&
+        !atFollowedByHostPort(after)
+      ) {
         continue;
       }
-      const after = segment.slice(index + 1);
-      if (after.startsWith('/')) {
-        return true;
-      }
-      const token = hostTokenAfterAt(after);
-      const decoded = decodedHost(token) ?? stripBrackets(token);
-      if (
-        (resemblesHost(token) || resemblesHost(decoded)) &&
-        !hostsEqual(decoded, clientHost) &&
-        !hostsEqual(stripBrackets(token), clientHost)
-      ) {
+      if (leftoverAtLooksLikeHost(after, clientHost, authorityHasUserinfo)) {
         return true;
       }
     }
@@ -284,24 +329,27 @@ function passwordLeaksPastAuthority(url: string, client: pg.Client): boolean {
   const tail = cut === -1 ? '' : rest.slice(cut);
   const hostParam = queryHasHostParam(rest);
   const clientHost = client.host;
+  const authorityHasUserinfo = authority.includes('@');
 
   // 1. Last "@" of the authority must introduce the host the client resolved,
   // unless a host= parameter replaced that host.
-  if (authority.includes('@') && !hostParam) {
+  if (authorityHasUserinfo && !hostParam) {
     const written = authority.slice(authority.lastIndexOf('@') + 1);
     if (!writtenHostMatchesClient(written, clientHost)) {
       return true;
     }
   }
 
-  // 2. The database must not carry a leftover "@/..." or "@other-host".
-  if (atSignsLookLikeAnotherHost(client.database ?? '', clientHost)) {
+  // 2. The database must not carry a leftover "@/...", "@host:port" or
+  // "@other-host". A leftover host equal to client.host is ignored only when
+  // the authority already contained "@".
+  if (atSignsLookLikeAnotherHost(client.database ?? '', clientHost, authorityHasUserinfo)) {
     return true;
   }
 
-  // 3. A query or fragment that starts the tail must not hide a second host
-  // outside a parameter value.
-  if (tailHasBareAtHost(tail, clientHost)) {
+  // 3. A query or fragment that starts the tail must not hide a second host.
+  // "@" after "=" is a parameter value only when it is not "@host:port" or "@/".
+  if (tailHasBareAtHost(tail, clientHost, authorityHasUserinfo)) {
     return true;
   }
 

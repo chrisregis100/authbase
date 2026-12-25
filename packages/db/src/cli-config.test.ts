@@ -151,6 +151,16 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:p@ss#word@localhost:5432`,
     `postgres://authbase:4711/${SECRET}@/var/run/postgresql`,
     `postgres://authbase:4711/${SECRET}@localhost`,
+    `postgres://authbase:4711/${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711/${SECRET}@db-host:5432/authbase`,
+    `postgres://authbase:4711?${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711#${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711?${SECRET}@db-host:5432/authbase`,
+    `postgres://authbase:4711#${SECRET}@db-host:5432/authbase`,
+    `postgres://authbase:4711/${SECRET}@authbase:5432/db`,
+    `postgres://localhost:4711/${SECRET}@localhost:5432/db`,
+    `postgres://authbase:4711?${SECRET}=x@localhost:5432/authbase`,
+    `postgres://authbase:4711#${SECRET}=x@localhost:5432/authbase`,
   ])('refuses the invalid DATABASE_URL "%s" without echoing it', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -176,6 +186,17 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:4711/${SECRET}@localhost:5432`,
     `postgres://u:p@ss/word@localhost/db`,
     `postgres://authbase:p@ss?word@/var/run/postgresql`,
+    `postgres://authbase:4711/${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711/${SECRET}@db-host:5432/authbase`,
+    `postgres://authbase:4711?${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711#${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711?${SECRET}@db-host:5432/authbase`,
+    `postgres://authbase:4711#${SECRET}@db-host:5432/authbase`,
+    `postgres://authbase:4711/${SECRET}@authbase:5432/db`,
+    `postgres://localhost:4711/${SECRET}@localhost:5432/db`,
+    `postgres://authbase:4711?${SECRET}=x@localhost:5432/authbase`,
+    `postgres://authbase:4711#${SECRET}=x@localhost:5432/authbase`,
+    `postgres://authbase:p@ss/${SECRET}@dbhost:5432/authbase`,
   ])('refuses "%s" when an "@" follows the authority, without echoing the password', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -270,6 +291,14 @@ describe('resolveCliConfig', () => {
     {
       url: `postgres://authbase:${SECRET}@[2001:db8::1]:5432/authbase`,
       target: '[2001:db8::1]:5432/authbase',
+    },
+    {
+      url: `postgres://authbase:${SECRET}@dbhost:5432/authbase`,
+      target: 'dbhost:5432/authbase',
+    },
+    {
+      url: `postgres://authbase:${SECRET}@db-host:5432/authbase`,
+      target: 'db-host:5432/authbase',
     },
   ])('still accepts the legitimate URL $url', ({ url, target }) => {
     const config = accepted(resolve('migrate', url));
@@ -484,6 +513,7 @@ describe('reset guard', () => {
       `postgres://a:${SECRET}@localhost.${REMOTE_HOST}/a`,
       REMOTE_HOST,
     ],
+    ['a single-label remote host', `postgres://authbase:${SECRET}@dbhost:5432/authbase`, 'dbhost'],
   ])('refuses to reset %s unless confirmed', (_, url, host) => {
     const message = refusal(resolve('reset', url));
 
