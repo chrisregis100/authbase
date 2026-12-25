@@ -46,4 +46,24 @@ describe('ConfirmDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmer' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
+
+  it('stays open while a confirm is pending', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+
+    render(
+      <ConfirmDialog
+        open
+        isConfirming
+        onOpenChange={onOpenChange}
+        title="Révoquer l'accès"
+        description="L'application ne pourra plus renouveler les jetons."
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    await user.keyboard('{Escape}');
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: "Révoquer l'accès" })).toBeInTheDocument();
+  });
 });

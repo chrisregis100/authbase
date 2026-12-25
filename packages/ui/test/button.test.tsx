@@ -3,6 +3,7 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import { Button } from '../src/components/button.js';
+import { buttonVariants } from '../src/components/button-variants.js';
 
 describe('Button', () => {
   it('defaults to type button and exposes a visible name', async () => {
@@ -30,5 +31,9 @@ describe('Button', () => {
 
     await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('builds variant classes from a server-safe helper', () => {
+    expect(buttonVariants({ variant: 'outline', size: 'sm' })).toContain('border-input');
   });
 });

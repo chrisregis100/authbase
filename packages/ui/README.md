@@ -21,7 +21,7 @@ Peer dependencies: `react`, `react-dom`, `tailwindcss` v4.
 | `@authbase/ui/tokens.css` | Light/dark CSS variables mapped for Tailwind v4                                                                                                             |
 
 Interactive leaves (`Button`, `Label`, `Checkbox`, `Dialog`, `Tabs`) are Client Components.
-Presentational primitives stay usable from React Server Components.
+Presentational primitives and `buttonVariants` stay usable from React Server Components.
 
 ## Accessibility
 

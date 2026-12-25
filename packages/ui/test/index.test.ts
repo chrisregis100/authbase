@@ -6,6 +6,7 @@ describe('@authbase/ui public API', () => {
   it('exports the Phase 1 primitives needed by apps/web', () => {
     expect(ui.cn).toBeTypeOf('function');
     expect(ui.Button).toBeTypeOf('function');
+    expect(ui.buttonVariants).toBeTypeOf('function');
     expect(ui.Input).toBeTypeOf('function');
     expect(ui.Label).toBeTypeOf('function');
     expect(ui.FormField).toBeTypeOf('function');

@@ -12,8 +12,9 @@ export type { AlertProps, ErrorBannerProps } from './components/alert.js';
 export { Badge, badgeVariants } from './components/badge.js';
 export type { BadgeProps } from './components/badge.js';
 
-export { Button, buttonVariants } from './components/button.js';
+export { Button } from './components/button.js';
 export type { ButtonProps } from './components/button.js';
+export { buttonVariants } from './components/button-variants.js';
 
 export {
   Card,

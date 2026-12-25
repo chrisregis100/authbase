@@ -145,9 +145,23 @@ export function ConfirmDialog({
     onConfirm();
   };
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (isConfirming && !nextOpen) return;
+    onOpenChange(nextOpen);
+  };
+
+  const preventDismissWhenConfirming = (event: { preventDefault: () => void }) => {
+    if (isConfirming) event.preventDefault();
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={!isConfirming}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        showCloseButton={!isConfirming}
+        onEscapeKeyDown={preventDismissWhenConfirming}
+        onPointerDownOutside={preventDismissWhenConfirming}
+        onInteractOutside={preventDismissWhenConfirming}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

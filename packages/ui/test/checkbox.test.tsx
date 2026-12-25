@@ -23,4 +23,13 @@ describe('Checkbox', () => {
     await user.keyboard(' ');
     expect(checkbox).toHaveAttribute('aria-checked', 'true');
   });
+
+  it('exposes a mixed state without looking fully checked', () => {
+    render(<Checkbox checked="indeterminate" aria-label="Tout sélectionner" />);
+
+    const checkbox = screen.getByRole('checkbox', { name: 'Tout sélectionner' });
+    expect(checkbox).toHaveAttribute('aria-checked', 'mixed');
+    expect(checkbox).toHaveAttribute('data-state', 'indeterminate');
+    expect(checkbox.querySelector('path[d="M3.5 8h9"]')).not.toBeNull();
+  });
 });
