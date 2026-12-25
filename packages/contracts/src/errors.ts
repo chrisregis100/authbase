@@ -24,7 +24,6 @@ export const API_ERROR_STATUS = {
   KEY_ROTATION_CONFLICT: 409,
   INTERACTION_EXPIRED: 410,
   PASSWORD_POLICY_VIOLATION: 422,
-  ACCOUNT_LOCKED: 423,
   RATE_LIMITED: 429,
   INTERNAL_ERROR: 500,
   SERVICE_UNAVAILABLE: 503,
@@ -55,17 +54,11 @@ export const PasswordPolicyViolationDetailsSchema = z
   .meta({ id: 'PasswordPolicyViolationDetails' });
 export type PasswordPolicyViolationDetails = z.infer<typeof PasswordPolicyViolationDetailsSchema>;
 
-export const AccountLockedDetailsSchema = z
-  .object({ retryAfterSec: z.int().min(0) })
-  .meta({ id: 'AccountLockedDetails' });
-export type AccountLockedDetails = z.infer<typeof AccountLockedDetailsSchema>;
-
 /** Error codes whose `details` are mandatory and have a fixed shape. */
 export const API_ERROR_DETAILS_SCHEMAS = {
   VALIDATION_ERROR: ValidationErrorDetailsSchema,
   INVALID_REDIRECT_URI: ValidationErrorDetailsSchema,
   PASSWORD_POLICY_VIOLATION: PasswordPolicyViolationDetailsSchema,
-  ACCOUNT_LOCKED: AccountLockedDetailsSchema,
 } as const satisfies Partial<Record<ApiErrorCode, z.ZodType>>;
 
 function detailsSchemaFor(code: ApiErrorCode): z.ZodType | undefined {
@@ -101,9 +94,9 @@ export const ApiErrorSchema = z
   .meta({
     id: 'ApiError',
     description:
-      '`details` is a `ValidationErrorDetails` for `VALIDATION_ERROR` and `INVALID_REDIRECT_URI`, ' +
-      'a `PasswordPolicyViolationDetails` for `PASSWORD_POLICY_VIOLATION` and an ' +
-      '`AccountLockedDetails` for `ACCOUNT_LOCKED`. It is optional for every other code.',
+      '`details` is a `ValidationErrorDetails` for `VALIDATION_ERROR` and `INVALID_REDIRECT_URI` ' +
+      'and a `PasswordPolicyViolationDetails` for `PASSWORD_POLICY_VIOLATION`. It is optional ' +
+      'for every other code.',
   });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 

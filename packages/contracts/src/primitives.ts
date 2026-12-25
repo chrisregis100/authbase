@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Version of the normative specification these contracts implement. */
-export const SPEC_VERSION = '1.2.0';
+export const SPEC_VERSION = '1.6.0';
 
 export const UuidV7Schema = z.uuidv7();
 

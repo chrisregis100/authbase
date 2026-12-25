@@ -198,11 +198,11 @@ describe('error codes of the endpoints', () => {
   it('declares the errors the functional requirements name', () => {
     const expected = {
       register: ['PASSWORD_POLICY_VIOLATION', 'RATE_LIMITED'],
-      login: ['INVALID_CREDENTIALS', 'ACCOUNT_LOCKED', 'RATE_LIMITED'],
+      login: ['INVALID_CREDENTIALS', 'RATE_LIMITED'],
       verifyEmail: ['TOKEN_INVALID_OR_EXPIRED'],
       resetPassword: ['TOKEN_INVALID_OR_EXPIRED', 'PASSWORD_POLICY_VIOLATION', 'RATE_LIMITED'],
       changePassword: ['CURRENT_PASSWORD_INVALID', 'PASSWORD_POLICY_VIOLATION'],
-      interactionLogin: ['INVALID_CREDENTIALS', 'EMAIL_NOT_VERIFIED', 'ACCOUNT_LOCKED'],
+      interactionLogin: ['INVALID_CREDENTIALS', 'EMAIL_NOT_VERIFIED'],
       interactionConsent: ['EMAIL_NOT_VERIFIED'],
       revokeSession: ['SESSION_NOT_FOUND'],
       revokeAuthorizedApp: ['CONSENT_NOT_FOUND'],
@@ -223,7 +223,7 @@ describe('error codes of the endpoints', () => {
   });
 
   it('keeps the anti-enumeration endpoints free of any account-revealing error (SEC-13)', () => {
-    const revealing = ['EMAIL_NOT_VERIFIED', 'ACCOUNT_LOCKED', 'INVALID_CREDENTIALS'];
+    const revealing = ['EMAIL_NOT_VERIFIED', 'INVALID_CREDENTIALS'];
     for (const name of ['register', 'forgotPassword', 'resendVerification'] as const) {
       const errors: readonly string[] = endpoints[name].errors;
       expect(
@@ -231,6 +231,15 @@ describe('error codes of the endpoints', () => {
         name,
       ).toEqual([]);
       expect(Object.keys(endpoints[name].responses), name).toEqual(['202']);
+    }
+  });
+
+  it('answers a locked account as invalid credentials on both login routes (A26)', () => {
+    for (const name of ['login', 'interactionLogin'] as const) {
+      const errors: readonly string[] = endpoints[name].errors;
+      expect(errors, name).toContain('INVALID_CREDENTIALS');
+      expect(errors, name).not.toContain('ACCOUNT_LOCKED');
+      expect(Object.keys(endpoints[name].responses).map(Number), name).not.toContain(423);
     }
   });
 });
@@ -253,8 +262,8 @@ describe('buildPath', () => {
 });
 
 describe('cookies (SEC-06)', () => {
-  it('implements version 1.2.0 of the specification', () => {
-    expect(SPEC_VERSION).toBe('1.2.0');
+  it('implements version 1.6.0 of the specification', () => {
+    expect(SPEC_VERSION).toBe('1.6.0');
   });
 
   it('names the session, interaction, CSRF and resume cookies', () => {

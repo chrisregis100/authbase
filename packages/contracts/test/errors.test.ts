@@ -35,12 +35,12 @@ describe('canonical error codes (specification, section 4.2)', () => {
       KEY_ROTATION_CONFLICT: 409,
       INTERACTION_EXPIRED: 410,
       PASSWORD_POLICY_VIOLATION: 422,
-      ACCOUNT_LOCKED: 423,
       RATE_LIMITED: 429,
       INTERNAL_ERROR: 500,
       SERVICE_UNAVAILABLE: 503,
     });
-    expect(API_ERROR_CODES).toHaveLength(23);
+    expect(API_ERROR_CODES).toHaveLength(22);
+    expect(API_ERROR_CODES).not.toContain('ACCOUNT_LOCKED');
   });
 });
 
@@ -76,18 +76,7 @@ describe('ApiErrorSchema', () => {
     expect(ApiErrorSchema.safeParse({ ...error, code, details: {} }).success).toBe(false);
   });
 
-  it('checks the details of ACCOUNT_LOCKED and PASSWORD_POLICY_VIOLATION', () => {
-    const locked = { ...error, code: 'ACCOUNT_LOCKED' };
-    expect(ApiErrorSchema.safeParse({ ...locked, details: { retryAfterSec: 900 } }).success).toBe(
-      true,
-    );
-    expect(ApiErrorSchema.safeParse({ ...locked, details: { retryAfterSec: -1 } }).success).toBe(
-      false,
-    );
-    expect(ApiErrorSchema.safeParse({ ...locked, details: { retryAfterSec: '900' } }).success).toBe(
-      false,
-    );
-
+  it('checks the details of PASSWORD_POLICY_VIOLATION', () => {
     const policy = { ...error, code: 'PASSWORD_POLICY_VIOLATION' };
     expect(
       ApiErrorSchema.safeParse({ ...policy, details: { violations: ['too_short'] } }).success,
@@ -101,8 +90,16 @@ describe('ApiErrorSchema', () => {
   });
 
   it('reports a details problem under the details path', () => {
-    const result = ApiErrorSchema.safeParse({ ...error, code: 'ACCOUNT_LOCKED', details: {} });
-    expect(result.error?.issues[0]?.path).toEqual(['details', 'retryAfterSec']);
+    const result = ApiErrorSchema.safeParse({
+      ...error,
+      code: 'PASSWORD_POLICY_VIOLATION',
+      details: {},
+    });
+    expect(result.error?.issues[0]?.path).toEqual(['details', 'violations']);
+  });
+
+  it('rejects ACCOUNT_LOCKED, which specification 1.4.0 removed (A26)', () => {
+    expect(ApiErrorSchema.safeParse({ ...error, code: 'ACCOUNT_LOCKED' }).success).toBe(false);
   });
 });
 
