@@ -326,9 +326,9 @@ Remplacer « `aud` exact (`clientId` pour `id_token` et `logout_token`) » par :
 
 - Aucune donnée n'existe : rien n'est à migrer. `@authbase/contracts` et la spécification changent
   ensemble.
-- Le [modèle de menaces](../security/threat-model.md) est révisé : S-12, T-12, D-08, E-06, R-05,
-  H7 à H9, et les ajouts S-13 et D-09. La
-  [checklist](../security/security-review-checklist.md) : A5, O5, O12, O17 à O20, K9, N2, L3.
+- Le [modèle de menaces](../security/threat-model.md) est révisé : S-12, T-02, T-12, R-05,
+  I-04, D-08, E-06, H7 à H9, et les ajouts S-13 et D-09. La
+  [checklist](../security/security-review-checklist.md) : A5, O5, O12, O14, O16 à O21, K9, N2, L3.
 - Ce qui n'a pas été vérifié : le comportement d'un navigateur réel face à un cookie `__Secure-`
   posé avec `Domain` par un sous-domaine frère (il découle de la définition du préfixe, que seul
   `__Host-` assortit de l'interdiction de `Domain`) ; les codes `interaction_required` et
