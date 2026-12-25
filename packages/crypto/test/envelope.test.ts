@@ -220,14 +220,16 @@ describe('decryptAtRest', () => {
   it('refuses a ciphertext moved to another record', () => {
     const kidA = 'ab_k_20261225_AAAAAAAAAAAA';
     const kidB = 'ab_k_20261225_BBBBBBBBBBBB';
-    const userId = '0193fe4c-7b1a-7c3e-9d2f-5a6b7c8d9e0f';
+    const factorId = '0193fe4c-7b1a-7c3e-9d2f-5a6b7c8d9e0f';
     const forKeyA = encryptAtRest(PLAINTEXT, signingKeyAad(kidA), keyring).envelope;
-    const forUser = encryptAtRest(PLAINTEXT, mfaTotpAad(userId), keyring).envelope;
+    const forFactor = encryptAtRest(PLAINTEXT, mfaTotpAad(factorId), keyring).envelope;
 
     expect(decryptAtRest(forKeyA, signingKeyAad(kidA), keyring).toString('utf8')).toBe(PLAINTEXT);
     expect(decryptError(forKeyA, signingKeyAad(kidB))).toMatchObject({ code: 'DECRYPTION_FAILED' });
-    expect(decryptError(forKeyA, mfaTotpAad(userId))).toMatchObject({ code: 'DECRYPTION_FAILED' });
-    expect(decryptError(forUser, mfaTotpAad(userId.replace(/f$/, 'e')))).toMatchObject({
+    expect(decryptError(forKeyA, mfaTotpAad(factorId))).toMatchObject({
+      code: 'DECRYPTION_FAILED',
+    });
+    expect(decryptError(forFactor, mfaTotpAad(factorId.replace(/f$/, 'e')))).toMatchObject({
       code: 'DECRYPTION_FAILED',
     });
   });

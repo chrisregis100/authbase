@@ -109,9 +109,12 @@ export function signingKeyAad(kid: string): string {
   return contextAad('signing_key', kid);
 }
 
-/** AAD of a TOTP `mfa_factors.secret_encrypted`. Pass `users.id` exactly as stored. */
-export function mfaTotpAad(userId: string): string {
-  return contextAad('mfa_totp', userId);
+/**
+ * AAD of a TOTP `mfa_factors.secret_encrypted` (`SEC-04`). Pass `mfa_factors.id` exactly as stored:
+ * the secret is bound to its factor, not to the user who owns it.
+ */
+export function mfaTotpAad(factorId: string): string {
+  return contextAad('mfa_totp', factorId);
 }
 
 /**
