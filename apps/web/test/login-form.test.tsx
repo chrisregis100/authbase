@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LoginForm } from '../src/components/login-form.js';
-import { INVALID_CREDENTIALS_MESSAGE } from '../src/lib/messages.js';
+import { INTERRUPTED_LOGIN_TITLE, INVALID_CREDENTIALS_MESSAGE } from '../src/lib/messages.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -47,6 +47,15 @@ describe('LoginForm A28', () => {
     expect(await screen.findByText(INVALID_CREDENTIALS_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByText(/verrouill/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/minute/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('LoginForm invalid interaction', () => {
+  it('shows the interrupted screen and never the standalone form', () => {
+    render(<LoginForm interactionUid="not a uid" />);
+    expect(screen.getByRole('heading', { name: INTERRUPTED_LOGIN_TITLE })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Email/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Se connecter' })).not.toBeInTheDocument();
   });
 });
 

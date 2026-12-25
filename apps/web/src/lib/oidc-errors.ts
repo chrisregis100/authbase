@@ -1,4 +1,4 @@
-const OIDC_ERROR_MESSAGES: Record<string, string> = {
+const OIDC_ERROR_MESSAGES = {
   invalid_request: 'La demande d’autorisation est invalide.',
   invalid_client: 'L’application cliente est inconnue ou désactivée.',
   invalid_scope: 'Les autorisations demandées sont invalides.',
@@ -11,18 +11,24 @@ const OIDC_ERROR_MESSAGES: Record<string, string> = {
   login_required: 'Une connexion est requise.',
   consent_required: 'Un consentement est requis.',
   interaction_required: 'Une interaction est requise.',
-};
+} as const;
+
+type OidcErrorCode = keyof typeof OIDC_ERROR_MESSAGES;
+
+const FALLBACK_ERROR_MESSAGE = 'La demande d’autorisation n’a pas pu aboutir.';
 
 export function oidcErrorMessage(error: string | undefined): string {
-  if (error === undefined || error.length === 0) {
-    return 'La demande d’autorisation n’a pas pu aboutir.';
-  }
-  return OIDC_ERROR_MESSAGES[error] ?? 'La demande d’autorisation n’a pas pu aboutir.';
+  const code = oidcErrorCode(error);
+  return code === undefined ? FALLBACK_ERROR_MESSAGE : OIDC_ERROR_MESSAGES[code];
 }
 
-export function oidcErrorCode(error: string | undefined): string | undefined {
-  if (error === undefined || !(error in OIDC_ERROR_MESSAGES)) {
+export function oidcErrorCode(error: string | undefined): OidcErrorCode | undefined {
+  if (error === undefined || !isOidcErrorCode(error)) {
     return undefined;
   }
   return error;
+}
+
+function isOidcErrorCode(error: string): error is OidcErrorCode {
+  return Object.hasOwn(OIDC_ERROR_MESSAGES, error);
 }

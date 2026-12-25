@@ -1,10 +1,10 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { parse } from 'node:url';
 
 import next from 'next';
 
-import { EnvValidationError, formatEnvFailure, loadEnv } from './env';
-import { resolveClient } from './net/forwarded';
+import { EnvValidationError, formatEnvFailure, loadEnv, type WebEnv } from './env';
+import { applyResolvedClientHeaders, resolveClient, type ResolvedClient } from './net/forwarded';
 import { proxyToIdp, shouldProxyToIdp } from './proxy-idp';
 
 async function main(): Promise<void> {
@@ -23,25 +23,11 @@ async function main(): Promise<void> {
   const dev = env.nodeEnv !== 'production';
   const app = next({ dev, hostname: env.host, port: env.port });
   const handle = app.getRequestHandler();
+  const upgradeHandler = app.getUpgradeHandler();
   await app.prepare();
 
   const server = createServer((req, res) => {
-    const resolved = resolveClient({
-      trustProxy: env.trustProxy,
-      trustedPeers: env.trustedProxyPeers,
-      remoteAddress: req.socket.remoteAddress,
-      forwardedFor: headerValue(req.headers['x-forwarded-for']),
-      forwardedProto: headerValue(req.headers['x-forwarded-proto']),
-      forwardedHost: headerValue(req.headers['x-forwarded-host']),
-      connectionProto: 'http',
-      hostHeader: headerValue(req.headers.host),
-    });
-
-    req.headers['x-forwarded-for'] = resolved.clientIp;
-    req.headers['x-forwarded-proto'] = resolved.proto;
-    if (resolved.host.length > 0) {
-      req.headers['x-forwarded-host'] = resolved.host;
-    }
+    const resolved = resolveAndApplyClient(req, env);
 
     if (env.idpApiInternalUrl !== undefined && shouldProxyToIdp(req.url)) {
       void proxyToIdp(req, res, resolved, env.idpApiInternalUrl).catch(() => {
@@ -58,9 +44,29 @@ async function main(): Promise<void> {
     void handle(req, res, parsedUrl);
   });
 
+  server.on('upgrade', (req, socket, head) => {
+    resolveAndApplyClient(req, env);
+    void upgradeHandler(req, socket, head);
+  });
+
   server.listen(env.port, env.host, () => {
     process.stdout.write(`apps/web listening on ${env.host}:${String(env.port)}\n`);
   });
+}
+
+function resolveAndApplyClient(req: IncomingMessage, env: WebEnv): ResolvedClient {
+  const resolved = resolveClient({
+    trustProxy: env.trustProxy,
+    trustedPeers: env.trustedProxyPeers,
+    remoteAddress: req.socket.remoteAddress,
+    forwardedFor: headerValue(req.headers['x-forwarded-for']),
+    forwardedProto: headerValue(req.headers['x-forwarded-proto']),
+    forwardedHost: headerValue(req.headers['x-forwarded-host']),
+    connectionProto: 'http',
+    hostHeader: headerValue(req.headers.host),
+  });
+  applyResolvedClientHeaders(req.headers, resolved);
+  return resolved;
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {

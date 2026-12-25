@@ -29,6 +29,7 @@ import { InterruptedLogin } from '@/components/interrupted-login';
 import { PasswordField } from '@/components/password-field';
 import { apiGet, apiPost, refreshCsrfToken } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
+import { initialLoginScreen, type LoginScreen } from '@/lib/login-screen';
 import { INVALID_CREDENTIALS_MESSAGE } from '@/lib/messages';
 import { interactionQuery, isSafeInteractionResume } from '@/lib/safe-redirect';
 
@@ -36,15 +37,13 @@ interface LoginFormProps {
   interactionUid?: string;
 }
 
-type Screen = 'loading' | 'form' | 'interrupted' | 'unverified';
-
 export function LoginForm({ interactionUid }: LoginFormProps) {
   const parsedUid =
     interactionUid === undefined ? undefined : InteractionUidSchema.safeParse(interactionUid);
   const uid = parsedUid?.success === true ? parsedUid.data : undefined;
   const invalidInteraction = interactionUid !== undefined && uid === undefined;
 
-  const [screen, setScreen] = useState<Screen>(uid === undefined ? 'form' : 'loading');
+  const [screen, setScreen] = useState<LoginScreen>(() => initialLoginScreen(interactionUid));
   const [client, setClient] = useState<
     ReturnType<typeof GetInteractionResponseSchema.parse>['client'] | undefined
   >();

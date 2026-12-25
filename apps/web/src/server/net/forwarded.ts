@@ -1,3 +1,5 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import type { TrustedPeerList } from './cidr';
 import { parseIpHop } from './ip';
 
@@ -20,6 +22,20 @@ export interface ResolvedClient {
   readonly host: string;
   readonly tcpPeer: string;
   readonly honoredForwardedHeaders: boolean;
+}
+
+/** Rewrite `X-Forwarded-*` from the SEC-16 resolution so a client value cannot survive. */
+export function applyResolvedClientHeaders(
+  headers: IncomingHttpHeaders,
+  resolved: ResolvedClient,
+): void {
+  headers['x-forwarded-for'] = resolved.clientIp;
+  headers['x-forwarded-proto'] = resolved.proto;
+  if (resolved.host.length > 0) {
+    headers['x-forwarded-host'] = resolved.host;
+    return;
+  }
+  delete headers['x-forwarded-host'];
 }
 
 const FALLBACK_IP = '0.0.0.0';
