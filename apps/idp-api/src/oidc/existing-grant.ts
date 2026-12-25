@@ -1,12 +1,18 @@
-import { parseScopeParameter, SCOPES, type Scope } from '@authbase/contracts';
+import {
+  parseScopeParameter,
+  REQUEST_ID_HEADER_NAME,
+  SCOPES,
+  type Scope,
+} from '@authbase/contracts';
 import { consents, newId, oauthClients, users, type Database } from '@authbase/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import { randomUUID } from 'node:crypto';
 import type { Grant, KoaContextWithOIDC } from 'oidc-provider';
 import type { Logger } from 'pino';
+import { v7 as uuidv7 } from 'uuid';
 
 import type { IdpEnv } from '../config/env.js';
+import { isValidRequestId } from '../middleware/request-id.js';
 import { writeAuditLog } from '../services/audit.js';
 import { applyGrantedScopes } from './grant.js';
 
@@ -108,17 +114,16 @@ async function persistFirstPartyImplicitConsentIfNeeded(
     return;
   }
 
-  const union = uniqueScopes([...(previous ?? []), ...requested]);
-  const addedScopes = union.filter((scope) => !(previous ?? []).includes(scope));
   const persisted = await upsertActiveConsent({
     db: deps.db,
     userId: accountId,
     clientPk: client.id,
-    scopes: union,
+    scopes: requested,
   });
-  if (!persisted) {
+  if (persisted === undefined) {
     return;
   }
+  const addedScopes = persisted.filter((scope) => !(previous ?? []).includes(scope));
 
   try {
     await writeAuditLog(
@@ -128,7 +133,7 @@ async function persistFirstPartyImplicitConsentIfNeeded(
         eventType: previous === undefined ? 'consent.granted' : 'consent.updated',
         outcome: 'success',
         metadata: {
-          scopes: union,
+          scopes: persisted,
           ...(addedScopes.length > 0 ? { addedScopes } : {}),
           implicit: true,
         },
@@ -269,36 +274,58 @@ async function upsertActiveConsent(input: {
   readonly userId: string;
   readonly clientPk: string;
   readonly scopes: readonly string[];
-}): Promise<boolean> {
+}): Promise<string[] | undefined> {
   const now = new Date();
-  await input.db
-    .insert(consents)
-    .values({
-      id: newId(),
-      userId: input.userId,
-      clientId: input.clientPk,
-      scopes: [...input.scopes],
-      grantedAt: now,
-      updatedAt: now,
-      revokedAt: null,
-    })
-    .onConflictDoUpdate({
-      target: [consents.userId, consents.clientId],
-      set: { scopes: [...input.scopes], updatedAt: now },
-      setWhere: isNull(consents.revokedAt),
-    });
-  const rows = await input.db
-    .select({ scopes: consents.scopes })
-    .from(consents)
-    .where(
-      and(
-        eq(consents.userId, input.userId),
-        eq(consents.clientId, input.clientPk),
-        isNull(consents.revokedAt),
-      ),
-    )
-    .limit(1);
-  return (rows[0]?.scopes.length ?? 0) > 0;
+  return input.db.transaction(async (tx) => {
+    await tx
+      .insert(consents)
+      .values({
+        id: newId(),
+        userId: input.userId,
+        clientId: input.clientPk,
+        scopes: [...input.scopes],
+        grantedAt: now,
+        updatedAt: now,
+        revokedAt: null,
+      })
+      .onConflictDoNothing({
+        target: [consents.userId, consents.clientId],
+      });
+
+    const locked = await tx
+      .select({
+        id: consents.id,
+        scopes: consents.scopes,
+        revokedAt: consents.revokedAt,
+      })
+      .from(consents)
+      .where(and(eq(consents.userId, input.userId), eq(consents.clientId, input.clientPk)))
+      .for('update')
+      .limit(1);
+    const row = locked[0];
+    if (row === undefined || row.revokedAt !== null) {
+      return undefined;
+    }
+
+    const union = uniqueScopes([...row.scopes, ...input.scopes]);
+    if (union.length !== row.scopes.length || union.some((scope) => !row.scopes.includes(scope))) {
+      await tx
+        .update(consents)
+        .set({ scopes: union, updatedAt: now })
+        .where(and(eq(consents.id, row.id), isNull(consents.revokedAt)));
+    }
+
+    const confirmed = await tx
+      .select({ scopes: consents.scopes })
+      .from(consents)
+      .where(and(eq(consents.id, row.id), isNull(consents.revokedAt)))
+      .limit(1);
+    const scopes = confirmed[0]?.scopes;
+    if (scopes === undefined || scopes.length === 0) {
+      return undefined;
+    }
+    return scopes;
+  });
 }
 
 async function clientPkFor(db: Database, clientPublicId: string): Promise<string | undefined> {
@@ -385,11 +412,11 @@ function auditContextFromOidc(ctx: KoaContextWithOIDC): {
   readonly userAgent: string | undefined;
   readonly requestId: string;
 } {
-  const requestId = ctx.get('x-request-id');
+  const requestId = ctx.get(REQUEST_ID_HEADER_NAME);
   const userAgent = ctx.get('user-agent');
   return {
     ipAddress: ctx.ip.length > 0 ? ctx.ip : '0.0.0.0',
     userAgent: userAgent.length > 0 ? userAgent : undefined,
-    requestId: requestId.length > 0 ? requestId : randomUUID(),
+    requestId: isValidRequestId(requestId.trim()) ? requestId.trim().toLowerCase() : uuidv7(),
   };
 }

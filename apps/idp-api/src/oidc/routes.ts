@@ -245,6 +245,7 @@ async function delegateToProvider(
 
   const incoming =
     rewrite === undefined ? bindings.incoming : rewriteProviderRequest(bindings.incoming, rewrite);
+  incoming.headers['x-request-id'] = c.get('requestId');
   const held = holdServerResponse(bindings.outgoing);
   try {
     await invokeProvider(runtime.provider.callback(), incoming, bindings.outgoing, held.finished);
