@@ -46,9 +46,9 @@ import {
 } from './crypto-samples.js';
 
 // The database refuses values that do not have the form @authbase/crypto
-// produces. This package does not depend on that one, so the values below are
-// either recorded output of it (`crypto-samples.ts`) or, where each row needs
-// its own, computed here the way it computes them.
+// produces. Constraint tests keep using recorded output of that package
+// (`crypto-samples.ts`) or, where each row needs its own, values computed here
+// the way it computes them. The development seed is what calls @authbase/crypto.
 
 let sequence = 0;
 

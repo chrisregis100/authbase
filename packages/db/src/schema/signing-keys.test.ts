@@ -6,7 +6,8 @@ import type { NewSigningKey, PublicJwk } from './signing-keys.js';
 // a `@ts-expect-error` line that stops being an error fails the build.
 
 // Structural copies of `PublicSigningJwk` and `PrivateSigningJwk` of
-// @authbase/crypto, which this package does not depend on.
+// @authbase/crypto. The schema types stay independent of that package; the
+// development seed is what imports it.
 interface CryptoRsaPublicJwk {
   readonly kty: 'RSA';
   readonly kid: string;

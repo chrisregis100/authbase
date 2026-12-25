@@ -18,6 +18,7 @@
     "db:generate": "pnpm --filter @authbase/db generate",
     "db:migrate": "turbo run migrate --filter=@authbase/db",
     "db:reset": "turbo run reset --filter=@authbase/db",
+    "db:seed": "turbo run seed --filter=@authbase/db",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "dev:infra": "docker compose -f infra/docker/docker-compose.yml up -d --wait",

@@ -17,7 +17,11 @@ const LOCAL_URL = `postgres://authbase:${SECRET}@localhost:5432/authbase`;
 // node-postgres falls back on these when the URL leaves the matching part out.
 const DRIVER_ENVIRONMENT = ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD', 'PGOPTIONS'];
 
-function resolve(command: 'migrate' | 'reset', url: string, ...flags: string[]): CliConfigResult {
+function resolve(
+  command: 'migrate' | 'reset' | 'seed',
+  url: string,
+  ...flags: string[]
+): CliConfigResult {
   return resolveCliConfig([command, ...flags], { DATABASE_URL: url });
 }
 
@@ -106,6 +110,30 @@ describe('resolveCliConfig', () => {
     },
   );
 
+  it.each([LOCAL_DEV_DATABASE_URL, REMOTE_URL, undefined])(
+    'never seeds in production (DATABASE_URL: %s)',
+    (url) => {
+      const result = resolveCliConfig(['seed'], {
+        DATABASE_URL: url,
+        NODE_ENV: 'production',
+      });
+
+      expect(refusal(result)).toMatch(/production/);
+    },
+  );
+
+  it.each(['Production', 'prod', 'staging'])(
+    'refuses seed when NODE_ENV is %s, with the production message',
+    (nodeEnv) => {
+      const result = resolveCliConfig(['seed'], {
+        DATABASE_URL: LOCAL_URL,
+        NODE_ENV: nodeEnv,
+      });
+
+      expect(refusal(result)).toBe('seed is disabled when NODE_ENV is production.');
+    },
+  );
+
   it.each([undefined, 'development', 'test'] as const)(
     'allows reset when NODE_ENV is %s',
     (nodeEnv) => {
@@ -118,9 +146,28 @@ describe('resolveCliConfig', () => {
     },
   );
 
+  it.each([undefined, 'development', 'test'] as const)(
+    'allows seed when NODE_ENV is %s',
+    (nodeEnv) => {
+      const env =
+        nodeEnv === undefined
+          ? { DATABASE_URL: LOCAL_URL }
+          : { DATABASE_URL: LOCAL_URL, NODE_ENV: nodeEnv };
+
+      expect(accepted(resolveCliConfig(['seed'], env)).target).toBe('localhost:5432/authbase');
+    },
+  );
+
+  it('seeds the local stack when DATABASE_URL is not set outside production', () => {
+    const config = accepted(resolveCliConfig(['seed'], {}));
+
+    expect(config.command).toBe('seed');
+    expect(config.target).toBe('localhost:5432/authbase');
+  });
+
   it.each([
     [[], 'Usage'],
-    [['seed'], 'Usage'],
+    [['drop'], 'Usage'],
     [['migrate', '--force'], 'Unknown option: --force'],
   ])('refuses the arguments %j', (args, message) => {
     expect(refusal(resolveCliConfig(args, {}))).toContain(message);
@@ -168,7 +215,7 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:4711?${SECRET}@db-host/authbase`,
     `postgres://authbase:4711#${SECRET}@db-host/authbase`,
   ])('refuses the invalid DATABASE_URL "%s" without echoing it', (url) => {
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
 
       expect(message).not.toContain(SECRET);
@@ -210,7 +257,7 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:4711?${SECRET}@db-host/authbase`,
     `postgres://authbase:4711#${SECRET}@db-host/authbase`,
   ])('refuses "%s" when an "@" follows the authority, without echoing the password', (url) => {
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
 
       expect(message).toBe(
@@ -416,7 +463,7 @@ describe('the target is the server node-postgres connects to, not the one the UR
       dials: { host: 'localhost', port: 5432, database: 'authbase' },
     },
   ])('$case', ({ url, target, dials }) => {
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const config = accepted(resolve(command, url, '--allow-remote'));
 
       expect(config.target).toBe(target);
@@ -463,7 +510,7 @@ describe('PG* environment variables', () => {
   it('PGPORT supplies the port that the URL omits, and the target shows it', () => {
     vi.stubEnv('PGPORT', '6543');
 
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const config = accepted(resolve(command, `postgres://authbase:${SECRET}@localhost/authbase`));
 
       expect(config.target).toBe('localhost:6543/authbase');
@@ -474,7 +521,7 @@ describe('PG* environment variables', () => {
   it('PGDATABASE supplies the database that the URL omits, and the target shows it', () => {
     vi.stubEnv('PGDATABASE', 'other');
 
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const config = accepted(resolve(command, `postgres://authbase:${SECRET}@localhost:5432`));
 
       expect(config.target).toBe('localhost:5432/other');
@@ -516,7 +563,7 @@ describe('PG* environment variables', () => {
   ])('keeps PGDATABASE $database when $url omits the database', ({ url, database, target }) => {
     vi.stubEnv('PGDATABASE', database);
 
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const config = accepted(resolve(command, url, '--allow-remote'));
 
       expect(config.target).toBe(target);
@@ -529,7 +576,7 @@ describe('PG* environment variables', () => {
     vi.stubEnv('PGDATABASE', 'other');
     const url = `postgres://authbase:4711/${SECRET}@dbhost/authbase`;
 
-    for (const command of ['migrate', 'reset'] as const) {
+    for (const command of ['migrate', 'reset', 'seed'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
 
       expect(message).toBe(
