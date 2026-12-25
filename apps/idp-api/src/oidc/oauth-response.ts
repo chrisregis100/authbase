@@ -4,6 +4,13 @@ import type { RequestProto } from '../context.js';
 
 type WriteCallback = (error?: Error | null) => void;
 type WriteHeadArgs = Parameters<ServerResponse['writeHead']>;
+type HeaderValue = number | string | string[] | undefined;
+
+interface ResponseSnapshot {
+  readonly statusCode: number;
+  readonly statusMessage: string;
+  readonly headers: ReadonlyArray<readonly [string, HeaderValue]>;
+}
 
 export interface HeldServerResponse {
   readonly finished: Promise<void>;
@@ -20,6 +27,7 @@ export function holdServerResponse(outgoing: ServerResponse): HeldServerResponse
   const originalWrite = outgoing.write.bind(outgoing);
   const originalEnd = outgoing.end.bind(outgoing);
   const originalFlushHeaders = outgoing.flushHeaders.bind(outgoing);
+  const snapshot = snapshotResponse(outgoing);
 
   const chunks: Buffer[] = [];
   let writeHeadArgs: WriteHeadArgs | undefined;
@@ -102,6 +110,7 @@ export function holdServerResponse(outgoing: ServerResponse): HeldServerResponse
       restore();
       chunks.length = 0;
       writeHeadArgs = undefined;
+      restoreResponse(outgoing, snapshot);
     },
     async flush() {
       restore();
@@ -133,6 +142,33 @@ export function applyOauthSecurityHeaders(
   }
   if (input.isProduction && input.requestProto === 'https') {
     outgoing.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  }
+}
+
+function snapshotResponse(outgoing: ServerResponse): ResponseSnapshot {
+  return {
+    statusCode: outgoing.statusCode,
+    statusMessage: outgoing.statusMessage,
+    headers: outgoing.getHeaderNames().map((name) => [name, outgoing.getHeader(name)]),
+  };
+}
+
+function restoreResponse(outgoing: ServerResponse, snapshot: ResponseSnapshot): void {
+  if (outgoing.headersSent) {
+    return;
+  }
+  outgoing.statusCode = snapshot.statusCode;
+  outgoing.statusMessage = snapshot.statusMessage;
+  const kept = new Set(snapshot.headers.map(([name]) => name.toLowerCase()));
+  for (const name of outgoing.getHeaderNames()) {
+    if (!kept.has(name.toLowerCase())) {
+      outgoing.removeHeader(name);
+    }
+  }
+  for (const [name, value] of snapshot.headers) {
+    if (value !== undefined) {
+      outgoing.setHeader(name, value);
+    }
   }
 }
 

@@ -59,7 +59,9 @@ describe('held OAuth responses', () => {
       const held = holdServerResponse(res);
       res.statusCode = 303;
       res.setHeader('location', '/login?interaction=uid-1');
-      res.end();
+      res.setHeader('set-cookie', '__Host-authbase_sid=engine-minted; Path=/; HttpOnly; Secure');
+      res.setHeader('content-length', '12');
+      res.end('provider-body');
       held.release();
       res.statusCode = 500;
       res.setHeader('content-type', 'application/json');
@@ -76,6 +78,8 @@ describe('held OAuth responses', () => {
     try {
       const response = await fetch(`http://127.0.0.1:${address.port}/oauth/token`);
       expect(response.status).toBe(500);
+      expect(response.headers.get('location')).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([]);
       expect(await response.json()).toEqual({ error: 'INTERNAL_ERROR' });
     } finally {
       await new Promise<void>((resolve, reject) => {
