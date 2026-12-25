@@ -153,14 +153,55 @@ content of a string.
 
 What is redacted (`redactSecrets`, `looksLikeSecret`):
 
-| Shape                                                                                         | Where                                                 |
-| --------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| JWT, `ab_sec_` secret, Argon2 hash, `otpauth://` URI, `Authorization` value, AuthBase cookie  | Every string, anywhere in the text                    |
-| Run of 43 base64url or hexadecimal characters or more (opaque token of 256 bits), TOTP secret | Every string except `kid`, anywhere in the text       |
-| TOTP code, recovery code                                                                      | Every string except `kid`, when it is the whole value |
+| Shape                                                                                        | Where                                                                   |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| JWT, `ab_sec_` secret, Argon2 hash, `otpauth://` URI, `Authorization` value, AuthBase cookie | Every string, anywhere in the text                                      |
+| Run of 43 token characters or more (opaque token of 256 bits, `code_verifier`), TOTP secret  | Every string except `kid`, anywhere in the text                         |
+| TOTP code, recovery code                                                                     | Every string except `kid`, when it is the whole value or a path segment |
 
-A number of six digits and a word such as `state-reset` have the shape of a TOTP code and of a
-recovery code: inside a longer text, these two are not recognized.
+A shape is recognized in the writings that keep the secret usable or readable, not only in the one
+AuthBase produces:
+
+| Shape                 | Writings recognized                                                                                                                                                                                                                      |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every shape           | In fullwidth or other compatibility characters, and with invisible characters in it (zero-width space, soft hyphen): the text is also read in its NFKC form without `Default_Ignorable_Code_Point`                                       |
+| Run of 43 characters  | Alphabet of a `code_verifier` (RFC 7636): letters, digits, `-`, `.`, `_`, `~`, which covers base64url, base64 without `+` nor `/`, and hexadecimal in any case; after a percent-encoded character                                        |
+| JWT                   | Shorter than 43 characters too, glued to a prefix or without signature. Wrapped on several lines, with percent-encoded dots or with spaces around them: each piece of 43 characters or more, which leaves at most the end of a signature |
+| `ab_sec_` secret      | Prefix in any case; inside Basic credentials, which are a run of 43 characters or more                                                                                                                                                   |
+| `Authorization` value | Schemes `Bearer` and `Basic` in any case, followed by any blank characters; any value after `Authorization:` or when the scheme and the value are the whole string, a value of 20 characters or more elsewhere                           |
+| Argon2 hash           | Without its first `$`, with `$` percent-encoded, identifier in any case                                                                                                                                                                  |
+| `otpauth://` URI      | Scheme in any case, percent-encoded; the `secret` of a query alone is a TOTP secret                                                                                                                                                      |
+| AuthBase cookie       | With or without `__Host-` or `__Secure-`, its `.sig` signature, `name=value`, `name: value`, `"name":"value"`, spaces around the separator, `=` percent-encoded                                                                          |
+| TOTP secret           | 32 base32 characters in any case, with or without `=` padding, in one piece or in groups of four or of eight separated by a space or a hyphen, after `_`, `-` or a percent-encoded character                                             |
+| TOTP code             | `123456`, `123 456`, `123-456`, between quotes or other punctuation                                                                                                                                                                      |
+| Recovery code         | In any case, with a hyphen, a space or nothing in the middle, with the letters Crockford base32 reads as digits (`O`, `I`, `L`), between quotes or other punctuation                                                                     |
+
+The path of `admin.access_denied` is read as received and percent-decoded. When a secret only shows
+in the plain writing of a text or in the decoded path, that writing is the one recorded, redacted;
+otherwise the text is recorded as it was written.
+
+What this costs: a public value that shares one of these writings is redacted too.
+
+- 32 letters and digits from `2` to `7` in a row, in any case: an identifier of 32 base62
+  characters about once in eight, 32 hexadecimal characters once in ten thousand (a UUID with its
+  hyphens and a SHA-1 never are).
+- Eight words of four letters in a row, or four of eight, separated by single spaces or hyphens.
+- A run of 43 characters or more that contains dots: a long host name, a package name with its
+  version.
+- As a whole value or a path segment: six digits (`/admin/204512`), `123 456`, some pairs of
+  five-letter words joined by a hyphen (`state-reset`, not `token-reset`), and ten letters and
+  digits with a digit at least (`1798192800`, `sha256hash`).
+
+What is not recognized, because nothing tells it from an ordinary text:
+
+- a TOTP code or a recovery code inside a longer text (`code 204715 refused`), and a recovery code
+  of ten letters without any digit written in one piece;
+- a secret cut in pieces by blank characters other than the groups above, or re-encoded: a TOTP
+  secret in hexadecimal has the 40 characters of a SHA-1, a token in standard base64 is cut by
+  its `+` and `/` as a path is by its slashes, a text percent-encoded twice has no shape;
+- an AuthBase cookie whose name changed case: the name is matched as a browser sends it, since a
+  case-insensitive match would redact environment variables such as `AUTHBASE_ISSUER=...`. A
+  session token is still redacted by its length.
 
 A JWK thumbprint has the length and the alphabet of an opaque token, and nothing tells them
 apart. It is recorded where the schema says the value is a public identifier (`kid`), and redacted
@@ -175,7 +216,7 @@ Properties whose value is chosen outside AuthBase accept any string and bound wh
 | `scopes`, `addedScopes` (OIDC and consent)   | Caller of `/oauth/*` | A scope of `SCOPES` as it is; another one if it is a `scope-token` of 128 characters at most that does not look like a secret, `[REDACTED]` otherwise; 64 entries at most |
 | `prompt` (`oidc.authorize_granted`)          | Caller               | `none`, `login`, `consent`, `select_account`; `[REDACTED]` for any other value                                                                                            |
 | `tokenTypeHint` (`oidc.token_revoked`)       | Caller               | `refresh_token` or `access_token`; omitted otherwise, as RFC 7009 lets a server ignore a hint                                                                             |
-| `path` (`admin.access_denied`)               | Caller               | Without query string nor fragment, redacted, 512 characters at most                                                                                                       |
+| `path` (`admin.access_denied`)               | Caller               | Without query string nor fragment, redacted segment by segment, 512 characters at most                                                                                    |
 | `reason` (`admin.jwks_key_*`)                | Administrator        | Redacted, 500 characters at most                                                                                                                                          |
 | `errorCode`, `statusCode` (back-channel, P2) | Relying party        | Redacted, 64 characters at most; any status from 0 to 999                                                                                                                 |
 

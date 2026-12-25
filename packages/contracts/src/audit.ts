@@ -63,53 +63,63 @@ export const AUDIT_REDACTED = '[REDACTED]';
 /** Ends a value that was cut to its maximum length, or a list cut to its maximum size. */
 export const AUDIT_TRUNCATED = '[TRUNCATED]';
 
-/** Shortest base64url encoding of 256 bits: the size of every opaque token AuthBase issues. */
+/**
+ * Shortest base64url encoding of 256 bits: the size of every opaque token AuthBase issues, and
+ * the minimum length of a `code_verifier` (RFC 7636).
+ */
 const OPAQUE_TOKEN_MIN_LENGTH = 43;
 
 /**
  * Credential formats that no public value shares. Each pattern covers the whole credential, so
  * that replacing the match removes it. None of them can backtrack over more than its own match.
+ * Where a credential travels in a URL, its delimiters are also recognized percent-encoded.
  */
 const CREDENTIAL_FORMATS: readonly RegExp[] = [
-  /otpauth:\/\/\S*/gi,
-  // Password hash, PHC string.
-  /\$argon2\S*/g,
-  // Raw AuthBase cookie, with or without a prefix: session, interaction, CSRF, resume.
-  /(?:__Host-|__Secure-)?authbase_[a-z]+=[^;\s]*/g,
-  // `Authorization` value: alone, whatever its length, or within a text.
+  /otpauth(?::\/\/|%3A%2F%2F)\S*/gi,
+  // Password hash, PHC string, even when its first `$` was lost.
+  /(?:\$|%24)?argon2(?:id|i|d)(?:\$|%24)\S*/gi,
+  // Raw AuthBase cookie, with or without a prefix: session, interaction, CSRF, resume, and their
+  // signature. As in a `Cookie` header, or as a name and a value in a dump of the cookies.
+  /(?:__Host-|__Secure-)?authbase_[a-z]+(?:\.sig)?["']?\s*(?:[=:]|%3D)\s*["']?[^;\s"']*/g,
+  // `Authorization` value: alone, whatever its length; after the header name; within a text.
   /^\s*(?:bearer|basic)\s+\S+\s*$/i,
+  /\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+[^\s"']+/gi,
   /\b(?:bearer|basic)\s+[A-Za-z0-9+/_.~=-]{20,}/gi,
   // Client secret.
-  /ab_sec_[A-Za-z0-9_-]*/g,
+  /ab_sec_[A-Za-z0-9_-]*/gi,
 ];
 
 /**
  * Shapes an ordinary word or number can share: they only count when they are the whole value, and
- * never in a public identifier. Recovery code (Crockford base32 `XXXXX-XXXXX`) and TOTP code.
+ * never in a public identifier. A code is recognized however it is typed: in any case, with a
+ * space for the hyphen, or in one piece.
  */
 const WHOLE_VALUE_SHAPES: readonly RegExp[] = [
-  /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/i,
-  /^\d{6}$/,
+  // Recovery code, Crockford base32 `XXXXX-XXXXX`.
+  /^[0-9A-HJKMNP-TV-Z]{5}[\s-][0-9A-HJKMNP-TV-Z]{5}$/i,
+  // The same in one piece, or with the letters Crockford base32 reads as digits (`O`, `I`, `L`):
+  // only with a digit, which 98 % of the codes have and few words do.
+  /^(?=[A-Z\s-]*\d)[0-9A-TV-Z]{5}[\s-]?[0-9A-TV-Z]{5}$/i,
+  // TOTP code, as typed or as an authenticator application displays it (`123 456`).
+  /^\d{3}[\s-]?\d{3}$/,
 ];
 
-/** TOTP secret: 160 bits in base32. */
-const TOTP_SECRET = /^[A-Z2-7]{32}$/;
+/**
+ * TOTP secret: 160 bits in base32, which is case-insensitive. Alone between two characters that
+ * are neither letters nor digits, or as an authenticator application displays it: in groups of
+ * four or of eight, separated by a space or a hyphen. The first group captures what precedes,
+ * which may be a percent-encoded character.
+ */
+const TOTP_SECRET =
+  /(^|[^A-Za-z0-9]|%[0-9A-Fa-f]{2})(?:[A-Za-z2-7]{32}|(?:[A-Za-z2-7]{4}[\s-]){7}[A-Za-z2-7]{4}|(?:[A-Za-z2-7]{8}[\s-]){3}[A-Za-z2-7]{8})(?![A-Za-z0-9])/g;
 
-const TOKEN_RUN = /[A-Za-z0-9_.-]+/g;
+/** Characters of a `code_verifier` (RFC 7636), which include those of base64url and of a JWT. */
+const TOKEN_RUN = /[A-Za-z0-9_.~-]+/g;
 const JWT_HEADER_START = 'eyJ';
 const JWT_HEADER_MIN_LENGTH = JWT_HEADER_START.length + 8;
 
-function isOpaqueSecret(segment: string): boolean {
-  return segment.length >= OPAQUE_TOKEN_MIN_LENGTH || TOTP_SECRET.test(segment);
-}
-
-/**
- * Redacts, in a run of token characters, a compact JWS (`id_token`, `access_token`,
- * `logout_token`) and, when `opaqueTokens` is set, a TOTP secret and any segment long enough to
- * be an opaque token of 256 bits or more, in base64url or in hexadecimal. A JWK thumbprint has
- * that length too: the two cannot be told apart.
- */
-function redactTokenRun(run: string, opaqueTokens: boolean): string {
+/** Redacts a compact JWS (`id_token`, `access_token`, `logout_token`) in a run of characters. */
+function redactJwt(run: string): string {
   const segments = run.split('.');
   const kept: string[] = [];
   for (let index = 0; index < segments.length; index += 1) {
@@ -121,36 +131,105 @@ function redactTokenRun(run: string, opaqueTokens: boolean): string {
       (segments[index + 1] ?? '') !== '' &&
       segments[index + 2] !== undefined;
     if (isJwt) {
-      const prefix = segment.slice(0, start);
-      const isOpaque = opaqueTokens && isOpaqueSecret(prefix);
-      kept.push(`${isOpaque ? '' : prefix}${AUDIT_REDACTED}`);
+      kept.push(`${segment.slice(0, start)}${AUDIT_REDACTED}`);
       index += 2;
     } else {
-      kept.push(opaqueTokens && isOpaqueSecret(segment) ? AUDIT_REDACTED : segment);
+      kept.push(segment);
     }
   }
   return kept.join('.');
 }
 
-function redact(value: string, ambiguousShapes: boolean): string {
-  if (ambiguousShapes) {
-    const whole = value.trim();
-    if (WHOLE_VALUE_SHAPES.some((shape) => shape.test(whole))) {
-      return AUDIT_REDACTED;
-    }
+/**
+ * Redacts a run of token characters. When `opaqueTokens` is set, a run of 43 characters or more
+ * is redacted as a whole: it may be an opaque token of 256 bits or more, in base64url or in
+ * hexadecimal, a `code_verifier`, or a JWT. A JWK thumbprint has that length too: the two cannot
+ * be told apart. A shorter run, or a public identifier, is only searched for a JWT.
+ */
+function redactTokenRun(run: string, opaqueTokens: boolean): string {
+  if (!opaqueTokens || run.length < OPAQUE_TOKEN_MIN_LENGTH || !/[A-Za-z0-9]/.test(run)) {
+    return redactJwt(run);
+  }
+  // The dots that end a sentence are kept, unless the run is only long enough with them.
+  let start = 0;
+  let end = run.length;
+  while (start < end && run[start] === '.') {
+    start += 1;
+  }
+  while (end > start && run[end - 1] === '.') {
+    end -= 1;
+  }
+  if (end - start < OPAQUE_TOKEN_MIN_LENGTH) {
+    return AUDIT_REDACTED;
+  }
+  return `${run.slice(0, start)}${AUDIT_REDACTED}${run.slice(end)}`;
+}
+
+function isLetterOrDigit(character: string | undefined): boolean {
+  return character !== undefined && /^[A-Za-z0-9]$/.test(character);
+}
+
+/** Tells whether a value, once the punctuation and the spaces around it are set aside, is a code. */
+function isWholeValueSecret(value: string): boolean {
+  let start = 0;
+  let end = value.length;
+  while (start < end && !isLetterOrDigit(value[start])) {
+    start += 1;
+  }
+  while (end > start && !isLetterOrDigit(value[end - 1])) {
+    end -= 1;
+  }
+  const whole = value.slice(start, end);
+  return WHOLE_VALUE_SHAPES.some((shape) => shape.test(whole));
+}
+
+function redactAsWritten(value: string, ambiguousShapes: boolean): string {
+  if (ambiguousShapes && isWholeValueSecret(value)) {
+    return AUDIT_REDACTED;
   }
   let redacted = value;
   for (const format of CREDENTIAL_FORMATS) {
     redacted = redacted.replace(format, AUDIT_REDACTED);
   }
+  if (ambiguousShapes) {
+    redacted = redacted.replace(TOTP_SECRET, `$1${AUDIT_REDACTED}`);
+  }
   return redacted.replace(TOKEN_RUN, (run) => redactTokenRun(run, ambiguousShapes));
+}
+
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
+
+/**
+ * Plain writing of a text: compatibility characters (fullwidth letters, ligatures, no-break
+ * spaces) become the characters they stand for, and invisible ones (zero-width space, soft
+ * hyphen) are removed. A secret written with them reads the same to whoever opens the log.
+ */
+function plainWriting(value: string): string {
+  return value.normalize('NFKC').replace(INVISIBLE, '');
+}
+
+/**
+ * Redacts a text. A secret is searched in the text as it is written and in its plain writing;
+ * when only the latter reveals one, the plain writing is what is returned, redacted.
+ */
+function redact(value: string, ambiguousShapes: boolean): string {
+  const plain = plainWriting(value);
+  if (plain !== value) {
+    const redacted = redactAsWritten(plain, ambiguousShapes);
+    if (redacted !== plain) {
+      return redacted;
+    }
+  }
+  return redactAsWritten(value, ambiguousShapes);
 }
 
 /**
  * Replaces by `AUDIT_REDACTED` every part of a text that has the shape of a credential AuthBase
- * issues or stores: JWT, opaque token of 256 bits or more, `ab_sec_` secret, Argon2 hash,
- * `Authorization` value, AuthBase cookie, `otpauth://` URI, TOTP secret and, when they are the
- * whole value, TOTP code and recovery code. The rest of the text is returned unchanged.
+ * issues, stores or receives: JWT, opaque token of 256 bits or more, `code_verifier`, `ab_sec_`
+ * secret, Argon2 hash, `Authorization` value, AuthBase cookie, `otpauth://` URI, TOTP secret and,
+ * when they are the whole value, TOTP code and recovery code. The rest of the text is returned
+ * unchanged. A shape is recognized in the writings that keep the secret usable, not only in the
+ * one AuthBase produces: see the README.
  */
 export function redactSecrets(value: string): string {
   return redact(value, true);
@@ -285,11 +364,37 @@ const TokenTypeHintSchema = z.enum(['refresh_token', 'access_token']).optional()
 
 const PATH_MAX_LENGTH = 512;
 
-/** Path of the refused request. The query string and the fragment are never recorded. */
+function percentDecoded(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * A path segment is a value of its own: the shapes that are only recognized as a whole value are
+ * recognized there too.
+ */
+function redactPath(path: string): string {
+  const segments = path
+    .split('/')
+    .map((segment) => (isWholeValueSecret(plainWriting(segment)) ? AUDIT_REDACTED : segment));
+  return redactSecrets(segments.join('/'));
+}
+
+/**
+ * Path of the refused request. The query string and the fragment are never recorded. A secret is
+ * searched in the path as received and once percent-decoded; when only the latter reveals one,
+ * the decoded path is what is recorded, redacted.
+ */
 const RequestPathSchema = z.string().overwrite((path) => {
   const end = path.search(/[?#]/);
-  const withoutQuery = end === -1 ? path : path.slice(0, end);
-  return truncate(redactSecrets(storable(withoutQuery)), PATH_MAX_LENGTH);
+  const received = storable(end === -1 ? path : path.slice(0, end));
+  const decoded = storable(percentDecoded(received));
+  const redactedDecoded = redactPath(decoded);
+  const recorded = redactedDecoded === decoded ? redactPath(received) : redactedDecoded;
+  return truncate(recorded, PATH_MAX_LENGTH);
 });
 
 const ERROR_CODE_MAX_LENGTH = 64;

@@ -140,23 +140,23 @@ const RESUME_VALUE = base64url('resume');
 const TOTP_SECRET = 'JBSWY3DPEHPK3PXP'.repeat(2);
 const TOTP_URI = `otpauth://totp/AuthBase:ada@example.com?secret=${TOTP_SECRET}`;
 
+const OPAQUE_LABEL = 'an opaque 256-bit token (code, refresh_token, code_verifier, session)';
+const RECOVERY_CODE = 'A1B2C-D3E4F';
+const TOTP_CODE = '204715';
+
 /** Label, value, and the part of the value that must never be recorded. */
 const SECRET_VALUES = [
   ['a JWT (id_token, access_token, logout_token)', JWT, JWT],
   ['an Authorization header', `Bearer ${OPAQUE_TOKEN}`, OPAQUE_TOKEN],
   ['a Basic Authorization header', `Basic ${BASIC_CREDENTIALS}`, BASIC_CREDENTIALS],
-  [
-    'an opaque 256-bit token (code, refresh_token, code_verifier, session)',
-    OPAQUE_TOKEN,
-    OPAQUE_TOKEN,
-  ],
+  [OPAQUE_LABEL, OPAQUE_TOKEN, OPAQUE_TOKEN],
   ['a SHA-256 hex digest', 'a'.repeat(64), 'a'.repeat(64)],
   ['a client secret', CLIENT_SECRET, OPAQUE_TOKEN],
   ['a password hash', PASSWORD_HASH, 'aGFzaA'],
   ['a TOTP provisioning URI', TOTP_URI, TOTP_SECRET],
   ['a TOTP secret', TOTP_SECRET, TOTP_SECRET],
-  ['a TOTP code', '123456', '123456'],
-  ['a recovery code', 'A1B2C-D3E4F', 'A1B2C-D3E4F'],
+  ['a TOTP code', TOTP_CODE, TOTP_CODE],
+  ['a recovery code', RECOVERY_CODE, RECOVERY_CODE],
   ['a raw session cookie', `__Host-authbase_sid=${OPAQUE_TOKEN}; Path=/; HttpOnly`, OPAQUE_TOKEN],
   ['a raw resume cookie', `__Secure-authbase_resume=${RESUME_VALUE}.${RESUME_VALUE}`, RESUME_VALUE],
 ] as const;
@@ -171,12 +171,343 @@ const SECRETS_FOUND_WITHIN_TEXT = SECRET_VALUES.filter(
  * can have: there, and only there, they cannot be told from a secret.
  */
 const IDENTIFIERS = ['kid'];
-const SHARED_WITH_IDENTIFIERS = [
-  'an opaque 256-bit token (code, refresh_token, code_verifier, session)',
+const SHARED_WITH_IDENTIFIERS: readonly string[] = [
+  OPAQUE_LABEL,
   'a SHA-256 hex digest',
   'a TOTP secret',
   'a TOTP code',
   'a recovery code',
+];
+
+function grouped(value: string, size: number, separator: string): string {
+  return (value.match(new RegExp(`.{${size}}`, 'g')) ?? []).join(separator);
+}
+
+/** The same text in fullwidth characters, as an input method can produce it. */
+function fullwidth(value: string): string {
+  return Array.from(value, (character) =>
+    character >= '!' && character <= '~'
+      ? String.fromCodePoint((character.codePointAt(0) ?? 0) + 0xfee0)
+      : character,
+  ).join('');
+}
+
+/** The same text with an invisible character in it, as a copy from a web page can carry. */
+function withInvisible(value: string, invisible: string): string {
+  return `${value.slice(0, 9)}${invisible}${value.slice(9)}`;
+}
+
+const JWT_PAYLOAD = JWT.split('.')[1] ?? '';
+const LONG_JWT = [
+  base64url(JSON.stringify({ alg: 'RS256', typ: 'at+jwt', kid: 'ab_k_20261225_a1B2c3D4e5F6' })),
+  base64url(JSON.stringify({ sub: USER_ID, sid: USER_ID, scope: 'openid profile email' })),
+  base64url(Uint8Array.from({ length: 64 }, (_, index) => (index * 91 + 5) % 256)),
+].join('.');
+const LONG_JWT_PAYLOAD = LONG_JWT.split('.')[1] ?? '';
+/** `code_verifier` that uses the whole alphabet of RFC 7636, `.` and `~` included. */
+const CODE_VERIFIER = `${OPAQUE_TOKEN.slice(0, 20)}.${OPAQUE_TOKEN.slice(20, 30)}~${OPAQUE_TOKEN.slice(30)}.x`;
+const CLIENT_CREDENTIALS = Buffer.from(`ab_cli_0123456789abcdefghijklmn:${CLIENT_SECRET}`).toString(
+  'base64',
+);
+const HASH_DIGEST = Buffer.from(
+  Uint8Array.from({ length: 32 }, (_, index) => (index * 53 + 7) % 256),
+)
+  .toString('base64')
+  .replace(/=+$/, '');
+const LONG_PASSWORD_HASH = `$${['argon2id', 'v=19', 'm=65536,t=3,p=1', 'c2FsdHNhbHRzYWx0c2FsdA', HASH_DIGEST].join('$')}`;
+const TOTP_LOWERCASE = TOTP_SECRET.toLowerCase();
+const INTERACTION_UID = base64url('interaction-uid');
+
+/**
+ * Shape, writing, value, part that must never be recorded, and whether the writing is found
+ * within a text. A secret stays usable in more writings than the one AuthBase produces: base32 is
+ * case-insensitive and displayed in groups, a code is typed with or without its separator, a
+ * credential travels percent-encoded or in a header, and a reader of the log sees through
+ * fullwidth or invisible characters.
+ */
+const SECRET_WRITINGS: readonly (readonly [string, string, string, string, boolean])[] = [
+  ['a JWT', 'with percent-encoded dots', LONG_JWT.replaceAll('.', '%2E'), LONG_JWT_PAYLOAD, true],
+  ['a JWT', 'with spaces around its dots', LONG_JWT.replaceAll('.', ' . '), LONG_JWT_PAYLOAD, true],
+  [
+    'a JWT',
+    'wrapped on several lines',
+    grouped(LONG_JWT.slice(0, 256), 64, '\n'),
+    LONG_JWT_PAYLOAD.slice(0, 40),
+    true,
+  ],
+  ['a JWT', 'in fullwidth characters', fullwidth(JWT), fullwidth(JWT_PAYLOAD), true],
+  ['a JWT', 'with a zero-width space', withInvisible(JWT, '\u200B'), JWT_PAYLOAD, true],
+  ['a JWT', 'without its signature', `${JWT.split('.').slice(0, 2).join('.')}.`, JWT_PAYLOAD, true],
+
+  [OPAQUE_LABEL, 'in uppercase hexadecimal', 'A1'.repeat(32), 'A1'.repeat(32), true],
+  [OPAQUE_LABEL, 'with base64 padding', `${OPAQUE_TOKEN}=`, OPAQUE_TOKEN, true],
+  [
+    OPAQUE_LABEL,
+    'after a percent-encoded character',
+    `token%3D${OPAQUE_TOKEN}`,
+    OPAQUE_TOKEN,
+    true,
+  ],
+  [OPAQUE_LABEL, 'in fullwidth characters', fullwidth(OPAQUE_TOKEN), fullwidth(OPAQUE_TOKEN), true],
+  [
+    OPAQUE_LABEL,
+    'with a zero-width space',
+    withInvisible(OPAQUE_TOKEN, '\u200B'),
+    OPAQUE_TOKEN.slice(9),
+    true,
+  ],
+  [
+    OPAQUE_LABEL,
+    'with a soft hyphen',
+    withInvisible(OPAQUE_TOKEN, '\u00AD'),
+    OPAQUE_TOKEN.slice(9),
+    true,
+  ],
+  [
+    OPAQUE_LABEL,
+    'as a code_verifier with . and ~',
+    CODE_VERIFIER,
+    CODE_VERIFIER.slice(0, 20),
+    true,
+  ],
+
+  [
+    'a client secret',
+    'with its prefix in uppercase',
+    CLIENT_SECRET.toUpperCase(),
+    OPAQUE_TOKEN.toUpperCase(),
+    true,
+  ],
+  [
+    'a client secret',
+    'in fullwidth characters',
+    fullwidth(CLIENT_SECRET),
+    fullwidth(OPAQUE_TOKEN),
+    true,
+  ],
+  [
+    'a client secret',
+    'with a zero-width space',
+    withInvisible(CLIENT_SECRET, '\u200B'),
+    OPAQUE_TOKEN.slice(9),
+    true,
+  ],
+  [
+    'a client secret',
+    'as Basic credentials without the scheme',
+    CLIENT_CREDENTIALS,
+    CLIENT_CREDENTIALS.slice(-40),
+    true,
+  ],
+
+  [
+    'an Authorization header',
+    'with its scheme in lowercase',
+    `basic ${CLIENT_CREDENTIALS}`,
+    CLIENT_CREDENTIALS.slice(-40),
+    true,
+  ],
+  [
+    'an Authorization header',
+    'with its scheme in uppercase',
+    `BEARER ${LONG_JWT}`,
+    LONG_JWT_PAYLOAD,
+    true,
+  ],
+  [
+    'an Authorization header',
+    'with a tab',
+    `Basic\t${CLIENT_CREDENTIALS}`,
+    CLIENT_CREDENTIALS.slice(-40),
+    true,
+  ],
+  [
+    'an Authorization header',
+    'as a header line, with a short value',
+    `Authorization: Bearer ${INTERACTION_UID}`,
+    INTERACTION_UID,
+    true,
+  ],
+  [
+    'an Authorization header',
+    'as a JSON property',
+    `"authorization":"Basic ${INTERACTION_UID}"`,
+    INTERACTION_UID,
+    true,
+  ],
+
+  ['a password hash', 'without its first $', LONG_PASSWORD_HASH.slice(1), HASH_DIGEST, true],
+  ['a password hash', 'percent-encoded', encodeURIComponent(LONG_PASSWORD_HASH), HASH_DIGEST, true],
+  [
+    'a password hash',
+    'with a fullwidth $',
+    LONG_PASSWORD_HASH.replaceAll('$', '＄'),
+    HASH_DIGEST,
+    true,
+  ],
+
+  [
+    'a TOTP provisioning URI',
+    'with its scheme in uppercase',
+    TOTP_URI.replace('otpauth', 'OTPAUTH'),
+    TOTP_SECRET,
+    true,
+  ],
+  [
+    'a TOTP provisioning URI',
+    'with its secret in lowercase',
+    TOTP_URI.replace(TOTP_SECRET, TOTP_LOWERCASE),
+    TOTP_LOWERCASE,
+    true,
+  ],
+  ['a TOTP provisioning URI', 'percent-encoded', encodeURIComponent(TOTP_URI), TOTP_SECRET, true],
+  [
+    'a TOTP provisioning URI',
+    'reduced to its query',
+    `?secret=${TOTP_LOWERCASE}&issuer=AuthBase`,
+    TOTP_LOWERCASE,
+    true,
+  ],
+
+  [
+    'a raw cookie',
+    'with spaces around =',
+    `authbase_interaction = ${INTERACTION_UID}`,
+    INTERACTION_UID,
+    true,
+  ],
+  [
+    'a raw cookie',
+    'as a JSON property',
+    `{"__Host-authbase_interaction":"${INTERACTION_UID}"}`,
+    INTERACTION_UID,
+    true,
+  ],
+  [
+    'a raw cookie',
+    'as a name and a value',
+    `__Host-authbase_interaction: ${INTERACTION_UID}`,
+    INTERACTION_UID,
+    true,
+  ],
+  [
+    'a raw cookie',
+    'with a percent-encoded =',
+    `__Secure-authbase_resume%3D${INTERACTION_UID}`,
+    INTERACTION_UID,
+    true,
+  ],
+  [
+    'a raw cookie',
+    'as its signature cookie',
+    `__Host-authbase_interaction.sig=${INTERACTION_UID}`,
+    INTERACTION_UID,
+    true,
+  ],
+
+  ['a TOTP secret', 'in lowercase', TOTP_LOWERCASE, TOTP_LOWERCASE, true],
+  [
+    'a TOTP secret',
+    'in mixed case',
+    `${TOTP_SECRET.slice(0, 16)}${TOTP_LOWERCASE.slice(16)}`,
+    TOTP_LOWERCASE.slice(16),
+    true,
+  ],
+  [
+    'a TOTP secret',
+    'in groups of four, with spaces',
+    grouped(TOTP_LOWERCASE, 4, ' '),
+    grouped(TOTP_LOWERCASE, 4, ' ').slice(5),
+    true,
+  ],
+  [
+    'a TOTP secret',
+    'in groups of four, with hyphens',
+    grouped(TOTP_SECRET, 4, '-'),
+    grouped(TOTP_SECRET, 4, '-').slice(5),
+    true,
+  ],
+  [
+    'a TOTP secret',
+    'in groups of four, with no-break spaces',
+    grouped(TOTP_SECRET, 4, '\u00A0'),
+    TOTP_SECRET.slice(4, 8),
+    true,
+  ],
+  [
+    'a TOTP secret',
+    'in groups of eight',
+    grouped(TOTP_LOWERCASE, 8, ' '),
+    grouped(TOTP_LOWERCASE, 8, ' ').slice(9),
+    true,
+  ],
+  ['a TOTP secret', 'with padding', `${TOTP_LOWERCASE}======`, TOTP_LOWERCASE, true],
+  ['a TOTP secret', 'after an underscore', `totp_${TOTP_LOWERCASE}`, TOTP_LOWERCASE, true],
+  ['a TOTP secret', 'after a hyphen', `x-${TOTP_SECRET}`, TOTP_SECRET, true],
+  [
+    'a TOTP secret',
+    'after a percent-encoded character',
+    `secret%3D${TOTP_SECRET}`,
+    TOTP_SECRET,
+    true,
+  ],
+  [
+    'a TOTP secret',
+    'in fullwidth characters',
+    fullwidth(TOTP_SECRET),
+    fullwidth(TOTP_SECRET),
+    true,
+  ],
+  [
+    'a TOTP secret',
+    'with a zero-width space',
+    withInvisible(TOTP_SECRET, '\u200B'),
+    TOTP_SECRET.slice(9),
+    true,
+  ],
+
+  ['a TOTP code', 'with a space in the middle', '204 715', '204 715', false],
+  ['a TOTP code', 'with a hyphen in the middle', '204-715', '204-715', false],
+  ['a TOTP code', 'between quotes', `"${TOTP_CODE}"`, TOTP_CODE, false],
+  ['a TOTP code', 'after a slash', `/${TOTP_CODE}`, TOTP_CODE, false],
+  ['a TOTP code', 'in fullwidth digits', fullwidth(TOTP_CODE), fullwidth(TOTP_CODE), false],
+
+  [
+    'a recovery code',
+    'in lowercase',
+    RECOVERY_CODE.toLowerCase(),
+    RECOVERY_CODE.toLowerCase(),
+    false,
+  ],
+  [
+    'a recovery code',
+    'without its hyphen',
+    RECOVERY_CODE.replace('-', ''),
+    RECOVERY_CODE.replace('-', ''),
+    false,
+  ],
+  [
+    'a recovery code',
+    'with a space for the hyphen',
+    RECOVERY_CODE.replace('-', ' '),
+    RECOVERY_CODE.replace('-', ' '),
+    false,
+  ],
+  ['a recovery code', 'between quotes', `'${RECOVERY_CODE}'`, RECOVERY_CODE, false],
+  [
+    'a recovery code',
+    'in fullwidth characters',
+    fullwidth(RECOVERY_CODE),
+    fullwidth(RECOVERY_CODE),
+    false,
+  ],
+  [
+    'a recovery code',
+    'with the letters Crockford reads as digits',
+    'AOB2C-D3E4L',
+    'AOB2C-D3E4L',
+    false,
+  ],
 ];
 
 /** JWK thumbprint (RFC 7638): SHA-256 in base64url, the very length of an opaque token. */
@@ -423,12 +754,106 @@ describe('secrets cannot enter audit metadata', () => {
     },
   );
 
-  it('redacts a JWT whatever precedes it, and each part of a longer token', () => {
-    expect(redactSecrets(`x${JWT}`)).toBe(`x${AUDIT_REDACTED}`);
-    expect(redactSecrets(`${JWT}.${OPAQUE_TOKEN}`)).toBe(`${AUDIT_REDACTED}.${AUDIT_REDACTED}`);
-    expect(redactSecrets(`${OPAQUE_TOKEN}.${OPAQUE_TOKEN}`)).toBe(
-      `${AUDIT_REDACTED}.${AUDIT_REDACTED}`,
+  it.each(SECRET_WRITINGS)('recognizes %s %s', (_shape, _writing, value, secret, withinText) => {
+    expect(looksLikeSecret(value)).toBe(true);
+    expect(redactSecrets(value)).not.toContain(secret);
+    expect(redactSecrets(redactSecrets(value))).toBe(redactSecrets(value));
+    if (withinText) {
+      const redacted = redactSecrets(`leaked: ${value} !`);
+      expect(redacted).not.toContain(secret);
+      expect(redacted.startsWith('leaked: ')).toBe(true);
+      expect(redacted.endsWith(' !')).toBe(true);
+    }
+  });
+
+  it.each(SECRET_WRITINGS)(
+    'never records %s %s, in any property of any event',
+    (shape, _writing, value, secret, withinText) => {
+      const candidates = [value, [value], ['openid', value]];
+      for (const event of events) {
+        const schema = AUDIT_EVENT_METADATA_SCHEMAS[event];
+        for (const name of Object.keys(schema.shape)) {
+          if (IDENTIFIERS.includes(name) && SHARED_WITH_IDENTIFIERS.includes(shape)) {
+            continue;
+          }
+          for (const candidate of withinText ? [...candidates, `leaked: ${value} !`] : candidates) {
+            const result = schema.safeParse({ ...validMetadata[event], [name]: candidate });
+            const recorded = result.success ? JSON.stringify(result.data) : '';
+            expect(recorded, `${event}.${name}`).not.toContain(secret);
+          }
+        }
+      }
+    },
+  );
+
+  it('redacts a lowercase TOTP secret sent as an unsupported scope', () => {
+    const denied = { error: 'invalid_scope', scopes: ['openid', TOTP_LOWERCASE] };
+    expect(parseAuditMetadata('oidc.authorize_denied', denied)).toEqual({
+      error: 'invalid_scope',
+      scopes: ['openid', AUDIT_REDACTED],
+    });
+  });
+
+  it('redacts a run of 43 token characters or more as a whole, dots included', () => {
+    expect(redactSecrets(`x${JWT}`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`${JWT}.${OPAQUE_TOKEN}`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`${OPAQUE_TOKEN}.${OPAQUE_TOKEN}`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(CODE_VERIFIER)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`${'a'.repeat(21)}.${'b'.repeat(21)}`)).toBe(AUDIT_REDACTED);
+    expect(redactSecrets(`${'a'.repeat(21)}.${'b'.repeat(20)}`)).not.toContain(AUDIT_REDACTED);
+  });
+
+  it('keeps the dots that end a sentence, and a line made of punctuation', () => {
+    expect(redactSecrets(`Thumbprint ${OPAQUE_TOKEN}.`)).toBe(`Thumbprint ${AUDIT_REDACTED}.`);
+    expect(redactSecrets(`${OPAQUE_TOKEN}...`)).toBe(`${AUDIT_REDACTED}...`);
+    expect(redactSecrets(`${OPAQUE_TOKEN.slice(0, 42)}.`)).toBe(AUDIT_REDACTED);
+    for (const line of ['-'.repeat(60), '.'.repeat(60), '~'.repeat(60), '_'.repeat(60)]) {
+      expect(redactSecrets(line)).toBe(line);
+    }
+  });
+
+  it('redacts a JWT shorter than 43 characters, and a JWT in a public identifier', () => {
+    const unsigned = `${base64url(JSON.stringify({ alg: 'none' }))}.${base64url('{}')}.`;
+    expect(unsigned.length).toBeLessThan(43);
+    expect(redactSecrets(`x${unsigned}`)).toBe(`x${AUDIT_REDACTED}`);
+    const created = { kid: `x${JWT}`, algorithm: 'RS256', toStatus: 'next' };
+    expect(AUDIT_EVENT_METADATA_SCHEMAS['admin.jwks_key_created'].safeParse(created).success).toBe(
+      false,
     );
+  });
+
+  it('returns the plain writing of a text only when it reveals a secret', () => {
+    expect(redactSecrets(`ﬁnal ${fullwidth(CLIENT_SECRET)}`)).toBe(`final ${AUDIT_REDACTED}`);
+    expect(redactSecrets(withInvisible(`see ${OPAQUE_TOKEN}`, '\u200B'))).toBe(
+      `see ${AUDIT_REDACTED}`,
+    );
+    for (const value of [
+      'ﬁnal rotation',
+      'ｒｏｔａｔｉｏｎ',
+      'soft\u00ADhyphen',
+      '❤️ rotation',
+      'x²',
+    ]) {
+      expect(redactSecrets(value)).toBe(value);
+    }
+  });
+
+  it('keeps, by design, what it cannot tell from an ordinary text', () => {
+    const standardBase64 = Buffer.from(
+      Uint8Array.from({ length: 32 }, (_, index) => 248 + (index % 8)),
+    ).toString('base64');
+    for (const value of [
+      `code ${TOTP_CODE} refused`,
+      `code ${RECOVERY_CODE} used`,
+      'ABCDEFGHJK',
+      standardBase64,
+      encodeURIComponent(encodeURIComponent(PASSWORD_HASH)),
+      `${OPAQUE_TOKEN.slice(0, 21)} ${OPAQUE_TOKEN.slice(21)}`,
+      'c0ffee'.repeat(7).slice(0, 40),
+      `__HOST-AUTHBASE_INTERACTION=${INTERACTION_UID}`,
+    ]) {
+      expect(redactSecrets(value), value).toBe(value);
+    }
   });
 
   it('keeps ordinary values', () => {
@@ -441,7 +866,26 @@ describe('secrets cannot enter audit metadata', () => {
       USER_ID,
       'key-2026-12',
       '/api/v1/admin/clients/019b54a8-2c3d-7e10-9a4b-8f12c3d4e5f7/rotate-secret',
+      '/.well-known/openid-configuration',
+      '/admin/statements',
+      '/admin/token-reset',
       'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+      'ECONNRESET',
+      'statements',
+      'write-email',
+      '555-1234',
+      'v1.2.3',
+      'authorization: revoked by the security team',
+      'AUTHBASE_ISSUER=https://auth.example.com was wrong',
+      'the authbase_sid cookie was rotated',
+      'argon2id is the algorithm of SEC-03',
+      'https://www.googleapis.com/auth/admin.directory.user.readonly',
+      'api://3f2a9c1b-7e4d-5a6f-8b9c-0d1e2f3a4b5c/access_as_user',
+      // 32 and 40 hexadecimal characters: identifier without hyphens, digest of a commit.
+      `trace ${'4bf92f35'.repeat(4)}`,
+      `commit ${'3f2a9c1b7e'.repeat(4)}`,
+      'ab_k_20261225_a1B2c3D4e5F6',
+      'ab_cli_0123456789abcdefghijklmn',
       AUDIT_REDACTED,
       AUDIT_TRUNCATED,
     ]) {
@@ -457,8 +901,19 @@ describe('secrets cannot enter audit metadata', () => {
       'basic ',
       'bearer  ',
       'authbase_a',
+      'authbase_a ',
       'otpauth:/',
+      'otpauth%3A%2F',
       '$argon',
+      '%24argon2',
+      'authorization: ',
+      'abcd ',
+      'abcdefgh-',
+      '%3',
+      '.',
+      '"',
+      '\u200B',
+      'ａ',
     ];
     const started = performance.now();
     for (const unit of units) {
@@ -535,6 +990,51 @@ describe('a value chosen outside AuthBase cannot keep an event out of the log', 
     expect(isStorable(parse(`/${'é'.repeat(500)}😀😀😀😀😀😀`))).toBe(true);
   });
 
+  it('redacts a secret that is a segment of the path, or that percent-encoding hides', () => {
+    const parse = (path: string) =>
+      parseAuditMetadata('admin.access_denied', { path, reason: 'insufficient_role' }).path;
+    const redactedSegment = `/admin/${AUDIT_REDACTED}/keys`;
+    for (const segment of [
+      TOTP_CODE,
+      RECOVERY_CODE,
+      RECOVERY_CODE.toLowerCase(),
+      RECOVERY_CODE.replace('-', ''),
+      fullwidth(TOTP_CODE),
+      TOTP_LOWERCASE,
+      grouped(TOTP_LOWERCASE, 4, '-'),
+      CODE_VERIFIER,
+    ]) {
+      expect(parse(`/admin/${segment}/keys`), segment).toBe(redactedSegment);
+    }
+    expect(parse(`/admin/${RECOVERY_CODE.replace('-', '%20')}/keys`)).toBe(redactedSegment);
+    expect(parse(`/admin/${grouped(TOTP_SECRET, 4, '%20')}/keys`)).toBe(redactedSegment);
+    expect(parse(`/admin/${encodeURIComponent(TOTP_URI)}`)).toBe(`/admin/${AUDIT_REDACTED}`);
+    expect(parse(`/admin/${encodeURIComponent(PASSWORD_HASH)}`)).toBe(`/admin/${AUDIT_REDACTED}`);
+    expect(parse(`/admin/${fullwidth(CLIENT_SECRET)}/keys`)).toBe(redactedSegment);
+    expect(parse(`/admin/${encodeURIComponent(fullwidth(CLIENT_SECRET))}/keys`)).toBe(
+      redactedSegment,
+    );
+  });
+
+  it('records a path as received when decoding it reveals no secret', () => {
+    const parse = (path: string) =>
+      parseAuditMetadata('admin.access_denied', { path, reason: 'insufficient_role' }).path;
+    for (const path of [
+      '/admin/caf%C3%A9/keys',
+      '/admin/a%2Fb',
+      '/admin/100%',
+      '/admin/%E0%A4%A',
+      '/admin/%00',
+      '/admin/statements',
+      '/admin/token-reset',
+      `/admin/users/${USER_ID}/sessions`,
+      '/admin/jwks/ab_k_20261225_a1B2c3D4e5F6',
+      '/.well-known/openid-configuration',
+    ]) {
+      expect(parse(path), path).toBe(path);
+    }
+  });
+
   it('records only the prompt values of OpenID Connect', () => {
     const parse = (prompt: string) =>
       parseAuditMetadata('oidc.authorize_granted', {
@@ -568,7 +1068,7 @@ describe('a value chosen outside AuthBase cannot keep an event out of the log', 
     const cut = parse('connect ECONNREFUSED '.repeat(10)).errorCode;
     expect(cut).toHaveLength(64);
     expect(cut.endsWith(AUDIT_TRUNCATED)).toBe(true);
-    expect(parse(`x${JWT}`).errorCode).toBe(`x${AUDIT_REDACTED}`);
+    expect(parse(`x${JWT}`).errorCode).toBe(AUDIT_REDACTED);
     expect(parse(CLIENT_SECRET).errorCode).toBe(AUDIT_REDACTED);
     expect(parse('ECONNRESET', 999).statusCode).toBe(999);
     expect(
