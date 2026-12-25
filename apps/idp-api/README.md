@@ -14,10 +14,13 @@ listening, and shuts down within 10 seconds on `SIGTERM` / `SIGINT`.
 `GET /healthz` is process liveness. `GET /readyz` checks PostgreSQL, Redis and at least one
 decryptable `active` signing key.
 
-Authentication endpoints (`POST /api/v1/auth/register|login|logout|verify-email|resend-verification`)
+Authentication endpoints (`POST /api/v1/auth/register|login|logout|verify-email|resend-verification|forgot-password|reset-password`)
 require a CSRF token from `GET /api/v1/auth/csrf`. Session cookies follow `SEC-06`. Login lockout
 always answers `401 INVALID_CREDENTIALS` (`A26`/`A27`); the lockout alert email is sent out of band
-(`A28`).
+(`A28`). Password reset hashes the new password before revoking sessions (`A27`).
+
+Account endpoints (`/api/v1/account/profile|password|sessions|apps`) require a valid session.
+Mutations also require CSRF and the `rl:account_write:user` rate limit.
 
 `X-Forwarded-*` is honored only when `TRUST_PROXY=true` and the direct TCP peer is listed in
 `TRUSTED_PROXY_PEERS` (`SEC-16`). See `infra/docker/idp-api.env.example`.

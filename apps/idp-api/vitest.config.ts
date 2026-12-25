@@ -6,6 +6,8 @@ export default mergeConfig(
   defineConfig({
     test: {
       setupFiles: ['./test/setup.ts'],
+      // Auth and account integration tests share one Postgres database.
+      fileParallelism: false,
     },
   }),
 );

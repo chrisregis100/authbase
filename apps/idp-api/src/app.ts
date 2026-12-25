@@ -14,6 +14,7 @@ import { requestIdMiddleware } from './middleware/request-id.js';
 import { requestLogMiddleware } from './middleware/request-log.js';
 import { securityHeadersMiddleware } from './middleware/security-headers.js';
 import { sessionMiddleware } from './middleware/session.js';
+import { registerAccountRoutes } from './routes/account.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { prepareAuthRuntime, type AuthRuntime } from './services/password-suite.js';
@@ -85,6 +86,7 @@ export function createApp(options: CreateAppOptions): Hono<AppEnv> {
         })),
   });
   registerAuthRoutes(app);
+  registerAccountRoutes(app);
 
   app.notFound(notFoundHandler());
   app.onError(errorHandler());

@@ -115,9 +115,11 @@ export function createTestApp(options: {
 }
 
 export interface RecordedEmail {
-  readonly kind: 'verification' | 'existing' | 'locked';
+  readonly kind:
+    'verification' | 'existing' | 'locked' | 'reset' | 'reset-confirm' | 'password-changed';
   readonly to: string;
   readonly verifyUrl?: string;
+  readonly resetUrl?: string;
 }
 
 export interface RecordingMailer extends Mailer {
@@ -139,13 +141,16 @@ export function createRecordingMailer(): RecordingMailer {
       sent.push({ kind: 'existing', to: input.to });
       return Promise.resolve({ provider: 'console', messageId: 'test-existing' });
     },
-    sendPasswordReset() {
+    sendPasswordReset(input) {
+      sent.push({ kind: 'reset', to: input.to, resetUrl: input.resetUrl });
       return Promise.resolve({ provider: 'console', messageId: 'test-reset' });
     },
-    sendPasswordResetConfirmation() {
+    sendPasswordResetConfirmation(input) {
+      sent.push({ kind: 'reset-confirm', to: input.to });
       return Promise.resolve({ provider: 'console', messageId: 'test-reset-confirm' });
     },
-    sendPasswordChangedAlert() {
+    sendPasswordChangedAlert(input) {
+      sent.push({ kind: 'password-changed', to: input.to, resetUrl: input.resetUrl });
       return Promise.resolve({ provider: 'console', messageId: 'test-password-changed' });
     },
     sendAccountLockedAlert(input) {
@@ -252,9 +257,12 @@ export async function resetAuthTables(database: DatabaseConnection): Promise<voi
   await database.pool.query(`
     TRUNCATE TABLE
       refresh_tokens,
+      authorization_codes,
+      consents,
       sessions,
       verification_tokens,
       audit_logs,
+      oauth_clients,
       users
     RESTART IDENTITY CASCADE
   `);

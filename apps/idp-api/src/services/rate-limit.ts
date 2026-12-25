@@ -116,4 +116,7 @@ export const RATE_LIMITS = {
   loginIp: { limit: 30, windowMs: 15 * 60 * 1000 },
   registerIp: { limit: 5, windowMs: 60 * 60 * 1000 },
   resendEmail: { limit: 3, windowMs: 15 * 60 * 1000 },
+  forgotEmail: { limit: 3, windowMs: 15 * 60 * 1000 },
+  forgotIp: { limit: 10, windowMs: 15 * 60 * 1000 },
+  accountWrite: { limit: 30, windowMs: 60 * 1000 },
 } as const;
