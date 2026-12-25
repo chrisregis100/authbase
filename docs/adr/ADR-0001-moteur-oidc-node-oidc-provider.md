@@ -1,20 +1,21 @@
 # ADR-0001 — Moteur OIDC : `node-oidc-provider` dans `apps/idp-api`
 
-| Champ         | Valeur                                                                   |
-| :------------ | :----------------------------------------------------------------------- |
-| Statut        | Accepté (décision figée `DEC-01`, spécification v1.0.0, section 1.5)     |
-| Date          | 25 décembre 2026                                                         |
-| Auteur        | Architecte & Sécurité OIDC                                               |
-| Concerne      | `apps/idp-api`, `packages/db`, `packages/crypto`, `packages/sdk`         |
-| Version lue   | `oidc-provider` 9.16.3 (sources du paquet npm, 25 décembre 2026)         |
-| Points à voir | 5 écarts entre la spécification et le moteur, listés en fin de document. |
+| Champ       | Valeur                                                                                                                 |
+| :---------- | :--------------------------------------------------------------------------------------------------------------------- |
+| Statut      | Accepté (décision figée `DEC-01`, section 1.5) ; écarts E1 à E5 tranchés, spécification v1.1.0                         |
+| Date        | 25 décembre 2026                                                                                                       |
+| Auteur      | Architecte & Sécurité OIDC                                                                                             |
+| Concerne    | `apps/idp-api`, `packages/db`, `packages/crypto`, `packages/sdk`                                                       |
+| Version lue | `oidc-provider` 9.16.3 (sources du paquet npm, 25 décembre 2026)                                                       |
+| Écarts      | E1 à E5, tranchés par Régis KIKI le 25 décembre 2026 : voir « Écarts entre la spécification et le moteur : décision ». |
 
 ## Contexte
 
 AuthBase SSO est un fournisseur d'identité : la conformité OAuth 2.0 / OpenID Connect et la
 résistance aux attaques décrites par la RFC 9700 sont le produit lui-même. Le moteur protocolaire
-porte `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` et
-`/.well-known/*` (spécification, section 3.1). Les contraintes qui pèsent sur ce choix :
+porte `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/logout` et `/.well-known/*`
+(spécification, section 3.1) ; `/oauth/userinfo` est servi par une route d'AuthBase depuis la
+décision E1. Les contraintes qui pèsent sur ce choix :
 
 - la spécification impose PKCE `S256` pour tous les clients, la rotation des refresh tokens avec
   détection de réutilisation, le paramètre `iss` (RFC 9207), `prompt=none` pour le SSO silencieux,
@@ -46,17 +47,19 @@ vitesse d'un produit dont l'OIDC serait accessoire, ce qui n'est pas le cas ici.
 
 1. **Montage.** `Provider` étend `Koa` : `provider.callback()` est un gestionnaire Node
    `(req, res)`. Hono tourne sur `@hono/node-server` et lui transmet les objets Node bruts pour
-   `/oauth/*` et `/.well-known/*`. Les appels `provider.interactionDetails(req, res)` et
+   `/oauth/*`, sauf `/oauth/userinfo` (E1), et pour `/.well-known/*`. Les appels `provider.interactionDetails(req, res)` et
    `provider.interactionResult(req, res, …)` de la section 3.4 exigent ces mêmes objets bruts.
 2. **Routes.** L'option `routes` du moteur porte les chemins de la spécification :
-   `authorization: '/oauth/authorize'`, `token: '/oauth/token'`, `userinfo: '/oauth/userinfo'`,
-   `revocation: '/oauth/revoke'`, `end_session: '/oauth/logout'`, `jwks: '/.well-known/jwks.json'`.
-   La reprise d'interaction est alors `/oauth/authorize/:uid`, ce que `@authbase/contracts` impose
-   à `redirectTo`.
+   `authorization: '/oauth/authorize'`, `token: '/oauth/token'`, `revocation: '/oauth/revoke'`,
+   `end_session: '/oauth/logout'`, `jwks: '/.well-known/jwks.json'`. La reprise d'interaction est
+   alors `/oauth/authorize/:uid`, ce que `@authbase/contracts` impose à `redirectTo`.
+   `/oauth/userinfo` n'est pas une route du moteur : `features.userinfo` est désactivé et une route
+   Hono d'AuthBase sert ce chemin (E1).
 3. **Persistance.** Un adaptateur AuthBase répartit les modèles du moteur : `Interaction` dans Redis
    (`authbase:oidc:Interaction:<uid>`), codes, refresh tokens et consentements dans PostgreSQL.
 4. **Ce que le moteur ne fait pas.** Authentification, sessions IdP, consentements, audit, limitation
-   de débit, CSRF de l'API interne et en-têtes de sécurité restent du code AuthBase.
+   de débit, CSRF de l'API interne, en-têtes de sécurité et, depuis la décision E1, `/oauth/userinfo`
+   restent du code AuthBase.
 5. **Configuration durcie.** `features.devInteractions` désactivé (activé par défaut dans le
    moteur), `pkce.required` toujours vrai, `rotateRefreshToken` vrai, `clientAuthMethods` limité à
    `client_secret_basic`, `client_secret_post`, `none`, `responseTypes` limité à `code`,
@@ -89,19 +92,42 @@ vitesse d'un produit dont l'OIDC serait accessoire, ce qui n'est pas le cas ici.
 | I10 | Le moteur embarque Koa : deux piles HTTP cohabitent.                                                                                        | Les en-têtes de la section 6.2 et la limitation de débit de `/oauth/*` se posent dans Hono, avant la délégation.                                        | Test des en-têtes sur chaque route `/oauth/*`.                                    |
 | I11 | Mainteneur unique, licence MIT, correctifs de sécurité sur la branche 9.x uniquement.                                                       | Version figée dans le catalogue, montée de version soumise au gate sécurité, suite de conformité rejouée à chaque montée.                               | `pnpm audit` en CI, `tests/oidc-conformance`.                                     |
 
-### Écarts entre la spécification et le moteur : à trancher
+### Écarts entre la spécification et le moteur : décision
 
-Ces cinq points ne peuvent pas être satisfaits par simple configuration. Conformément à la règle
-« zéro dérive silencieuse » (section 10.1), ils doivent être tranchés avant l'implémentation de
-`apps/idp-api/src/oidc/**`. Une recommandation accompagne chacun.
+Cinq points ne pouvaient pas être satisfaits par simple configuration. Conformément à la règle
+« zéro dérive silencieuse » (section 10.1), ils ont été soumis au propriétaire de la spécification avant
+l'implémentation de `apps/idp-api/src/oidc/**`, chacun avec une recommandation.
 
-| #   | Spécification                                                                           | Moteur                                                                                                                                                                                                     | Recommandation                                                                                                                                                                                                            |
-| :-- | :-------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| E1  | L'`access_token` est un JWT RFC 9068 « accepté par `/oauth/userinfo` » (3.2).           | Un jeton JWT exige une audience de resource server ; `userinfo` rejette tout jeton porteur d'une audience (`token audience prevents accessing the userinfo endpoint`). Sans audience, le jeton est opaque. | Servir `/oauth/userinfo` par une route Hono d'AuthBase qui vérifie le JWT (signature, `iss`, `aud`, `exp`, révocation du grant et de la session). Alternative : jeton opaque par défaut et JWT sur demande de `resource`. |
-| E2  | `jti` de l'`access_token` est un UUIDv7 (3.2).                                          | `jti` est un identifiant aléatoire du moteur, qui sert aussi de clé de révocation.                                                                                                                         | Assouplir la spécification : « identifiant unique opaque ». `AccessTokenClaimsSchema` suit la spécification actuelle et sera aligné.                                                                                      |
-| E3  | Cookies `__Host-` pour l'interaction (3.4, `SEC-06`).                                   | Le cookie de reprise a pour `Path` forcé `/oauth/authorize/<uid>` : `__Host-` lui est interdit.                                                                                                            | Nommer ce cookie avec le préfixe `__Secure-` et l'ajouter à `SEC-06`.                                                                                                                                                     |
-| E4  | Une interaction par onglet n'est pas exclue.                                            | Avec `Path=/` (I2), une seconde demande d'autorisation remplace le cookie de la première.                                                                                                                  | Accepter : la première reçoit `INTERACTION_NOT_FOUND` et l'interface propose de recommencer.                                                                                                                              |
-| E5  | TTL glissant d'inactivité de 14 jours et TTL absolu de 30 jours du refresh token (3.2). | `ttl.RefreshToken` fixe une durée à l'émission ; le TTL absolu se calcule à partir de l'émission initiale (`iiat`).                                                                                        | Calculer `min(iiat + 30 j, maintenant + 14 j)` dans `ttl.RefreshToken` ; couvrir par un test.                                                                                                                             |
+| Champ         | Valeur                                                                                               |
+| :------------ | :--------------------------------------------------------------------------------------------------- |
+| Décideur      | Régis KIKI, propriétaire de la spécification                                                         |
+| Date          | 25 décembre 2026                                                                                     |
+| Décision      | Les cinq recommandations de cet ADR sont retenues, sans modification.                                |
+| Spécification | Version 1.1.0 (journal, section 10.5) ; textes en 3.1, 3.2, 3.4 et `SEC-06`                          |
+| Contrats      | `@authbase/contracts` suit la version 1.1.0 : `AccessTokenClaimsSchema.jti`, `COOKIE_NAMES.*.resume` |
+
+| #   | Écart constaté (spécification v1.0.0 et moteur)                                                                                                                                                                                                 | Décision retenue                                                                                                                                                                                                                                                                                                                                        | Spécification v1.1.0 | Vérification                                                                                                                                                   |
+| :-- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E1  | L'`access_token` est un JWT RFC 9068 « accepté par `/oauth/userinfo` ». Le moteur n'émet un JWT que pour une audience, et son `userinfo` rejette tout jeton porteur d'une audience (`token audience prevents accessing the userinfo endpoint`). | `/oauth/userinfo` est servi par une route Hono d'AuthBase, qui vérifie elle-même le JWT : signature (liste blanche `RS256`, `ES256`), `iss`, `aud` contenant `/oauth/userinfo`, `exp` et `nbf`, scope `openid`, puis grant et session `sid` ni révoqués ni expirés. L'alternative (jeton opaque par défaut, JWT sur demande de `resource`) est écartée. | 3.1, 3.2             | Tests de la route : `alg: none`, `HS256`, signature altérée, autre `iss`, `aud` sans `/oauth/userinfo`, jeton expiré, sans `openid`, session ou grant révoqué. |
+| E2  | `jti` de l'`access_token` devait être un UUIDv7. Le moteur génère un identifiant aléatoire, qui est aussi sa clé de révocation.                                                                                                                 | `jti` est l'identifiant unique opaque du moteur. Le `jti` du `logout_token` reste un UUIDv7.                                                                                                                                                                                                                                                            | 3.2                  | `contracts` : `AccessTokenClaimsSchema` accepte un `jti` opaque et refuse un `jti` vide.                                                                       |
+| E3  | Tous les cookies devaient porter le préfixe `__Host-`. Le moteur force le `Path` du cookie de reprise à `/oauth/authorize/<uid>`, ce que ce préfixe interdit.                                                                                   | Le cookie de reprise s'appelle `__Secure-authbase_resume` (`authbase_resume` en développement HTTP) : `HttpOnly; Secure; SameSite=Lax; Path=/oauth/authorize/<uid>`, sans `Domain`. C'est le seul cookie hors préfixe `__Host-`.                                                                                                                        | 3.4, `SEC-06`        | Test E2E : attributs de `Set-Cookie` ; une reprise avec le cookie d'une autre interaction échoue.                                                              |
+| E4  | Rien n'excluait une interaction par onglet. Avec `Path=/` (I2), une seconde demande d'autorisation remplace le cookie d'interaction de la première.                                                                                             | Une interaction à la fois par navigateur. La première reçoit `404 INTERACTION_NOT_FOUND` et `apps/web` propose de recommencer la connexion depuis l'application cliente.                                                                                                                                                                                | 3.4                  | Test E2E : deux demandes dans le même navigateur, la première affiche l'écran de reprise.                                                                      |
+| E5  | Refresh token : inactivité de 14 jours et durée absolue de 30 jours. `ttl.RefreshToken` fixe une durée à l'émission ; la durée absolue part de l'émission initiale (`iiat`).                                                                    | L'expiration est recalculée à chaque rotation : `min(émission initiale de la famille + 30 jours, maintenant + 14 jours)`, dans `ttl.RefreshToken`.                                                                                                                                                                                                      | 3.2                  | Test avec horloge simulée : jeton refusé après 14 jours sans usage ; famille refusée après 30 jours malgré des rotations.                                      |
+
+Conséquences pour l'implémentation :
+
+- **E1.** La validation du JWT à `/oauth/userinfo` n'est plus celle du moteur certifié : c'est du
+  code AuthBase, soumis au gate sécurité au même titre que `apps/idp-api/src/oidc/**`
+  ([checklist](../security/security-review-checklist.md), point O17 ; modèle de menaces, S-12). Le
+  document de découverte doit continuer d'annoncer `userinfo_endpoint`, que le moteur n'écrit plus
+  quand `features.userinfo` est désactivé : il s'ajoute par l'option `discovery`.
+- **E3.** La valeur du cookie de reprise est l'`uid` de l'interaction, comme celle du cookie
+  d'interaction. Le moteur le pose sans `Domain` et avec `HttpOnly`, quelle que soit la
+  configuration ; son nom vient de `cookies.names.resume` et `SameSite=Lax` de `cookies.short`.
+  `Secure` n'est posé que si le moteur voit la requête en HTTPS : derrière le reverse proxy, cela
+  suppose `provider.proxy = true`, sans quoi le navigateur refuse un cookie préfixé.
+- **E4.** `INTERACTION_NOT_FOUND` est déjà déclaré sur chaque endpoint d'interaction de
+  `@authbase/contracts` ; aucun contrat ne change.
 
 ### Sécurité et migration
 
@@ -110,5 +136,6 @@ Ces cinq points ne peuvent pas être satisfaits par simple configuration. Confor
 - Le remplacement du moteur resterait possible sans toucher les applications clientes : elles ne
   dépendent que des endpoints standard et de `@authbase/sdk`. Il imposerait en revanche de réécrire
   l'adaptateur et les interactions, et de repasser la suite de conformité.
-- Les écarts E1 à E5, une fois tranchés, donnent lieu à une révision de la spécification
-  (section 10.2).
+- Les écarts E1 à E5 ont donné lieu à la version 1.1.0 de la spécification, selon le protocole de
+  la section 10.2. Tout nouvel écart découvert pendant l'implémentation suit le même chemin : il
+  est ajouté à cet ADR avec une recommandation, puis tranché avant d'être codé.
