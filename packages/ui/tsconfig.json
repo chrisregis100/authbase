@@ -1,0 +1,14 @@
+{
+  "extends": "@authbase/config/tsconfig/base.json",
+  "compilerOptions": {
+    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "jsx": "react-jsx",
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "outDir": "dist",
+    "types": ["node"]
+  },
+  "include": ["src", "test", "*.config.ts"],
+  "exclude": ["node_modules", "dist", "coverage"]
+}
