@@ -741,12 +741,13 @@ et rien ne liait la création de la session à cette condition. Les deux sont fo
 reproduites sur PostgreSQL 16.16 avec les tables `users` et `sessions` de la migration de
 `d4a0b6a`, une connexion par tentative.
 
-Vingt mots de passe faux qui s'achèvent ensemble sur un compte sans échec, vingt séries :
+Vingt mots de passe faux qui s'achèvent ensemble sur un compte sans échec, vingt séries par
+exécution, bornes relevées sur quatre exécutions :
 
 | Écriture de l'échec                                                    | Compteur final | Verrouillage | `auth.account_locked` |
 | :--------------------------------------------------------------------- | :------------- | :----------- | :-------------------- |
 | Verrouillage évalué sur la ligne lue avant les vérifications           | 20             | 60 min       | 8 fois                |
-| Incrément conditionnel, verrouillage écrit par une seconde instruction | 7 à 19         | 5 à 60 min   | 1 à 7 fois            |
+| Incrément conditionnel, verrouillage écrit par une seconde instruction | 6 à 19         | 5 à 60 min   | 1 à 7 fois            |
 | Une instruction conditionnelle qui incrémente et écrit le verrouillage | 5              | 5 min        | 1 fois                |
 
 Un bon mot de passe, pendant les vérifications duquel cinq échecs verrouillent le compte :
@@ -758,8 +759,8 @@ Un bon mot de passe, pendant les vérifications duquel cinq échecs verrouillent
 
 Avec les deux instructions retenues, un bon mot de passe et vingt faux lâchés ensemble, 200 séries :
 le compte finit toujours à 5 échecs, verrouillé 5 min, avec un seul événement `auth.account_locked` ;
-une session n'existe que dans les séries où la remise à zéro a été écrite avant le verrouillage (51
-à la dernière exécution ; ce nombre change d'une exécution à l'autre).
+une session n'existe que dans les séries où la remise à zéro a été écrite avant le verrouillage (28
+à 51 séries selon l'exécution).
 
 Reproduit au niveau d'isolation par défaut, `READ COMMITTED`, où une instruction qui attend une
 ligne réévalue sa condition sur la version validée. À un niveau plus strict, PostgreSQL refuse
