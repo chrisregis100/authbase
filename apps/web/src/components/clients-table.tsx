@@ -21,7 +21,7 @@ import {
   TableRow,
 } from '@authbase/ui';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { NativeSelect } from '@/components/native-select';
 import { apiGet } from '@/lib/api-client';
@@ -37,35 +37,16 @@ export function ClientsTable() {
   const [formError, setFormError] = useState<string | undefined>();
   const [requestId, setRequestId] = useState<string | undefined>();
   const [isLoading, setIsLoading] = useState(true);
-
-  const load = async (nextCursor?: string, append = false) => {
-    const result = await apiGet(
-      withQuery('/api/v1/admin/clients', {
-        search: search.trim() || undefined,
-        status: status || undefined,
-        cursor: nextCursor,
-      }),
-      (value) => ListClientsResponseSchema.parse(value),
-    );
-    if (!result.ok) {
-      if (result.status === 401) {
-        window.location.assign('/login?returnTo=/admin/clients');
-        return;
-      }
-      setFormError(apiErrorMessage(result.error, result.status));
-      setRequestId(requestIdOf(result.error, result.status));
-      return;
-    }
-    setItems((current) => (append ? [...current, ...result.data.items] : result.data.items));
-    setCursor(result.data.pageInfo.nextCursor ?? undefined);
-    setHasMore(result.data.pageInfo.hasMore);
-  };
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const requestSeq = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++requestSeq.current;
     async function start(): Promise<void> {
       setIsLoading(true);
+      setIsLoadingMore(false);
       setFormError(undefined);
+      setHasMore(false);
       const result = await apiGet(
         withQuery('/api/v1/admin/clients', {
           search: search.trim() || undefined,
@@ -73,7 +54,7 @@ export function ClientsTable() {
         }),
         (value) => ListClientsResponseSchema.parse(value),
       );
-      if (cancelled) {
+      if (seq !== requestSeq.current) {
         return;
       }
       if (!result.ok) {
@@ -92,10 +73,44 @@ export function ClientsTable() {
       setIsLoading(false);
     }
     void start();
-    return () => {
-      cancelled = true;
-    };
   }, [search, status]);
+
+  const handleLoadMore = async () => {
+    if (isLoading || isLoadingMore || cursor === undefined) {
+      return;
+    }
+    const seq = requestSeq.current;
+    setIsLoadingMore(true);
+    try {
+      const result = await apiGet(
+        withQuery('/api/v1/admin/clients', {
+          search: search.trim() || undefined,
+          status: status || undefined,
+          cursor,
+        }),
+        (value) => ListClientsResponseSchema.parse(value),
+      );
+      if (seq !== requestSeq.current) {
+        return;
+      }
+      if (!result.ok) {
+        if (result.status === 401) {
+          window.location.assign('/login?returnTo=/admin/clients');
+          return;
+        }
+        setFormError(apiErrorMessage(result.error, result.status));
+        setRequestId(requestIdOf(result.error, result.status));
+        return;
+      }
+      setItems((current) => [...current, ...result.data.items]);
+      setCursor(result.data.pageInfo.nextCursor ?? undefined);
+      setHasMore(result.data.pageInfo.hasMore);
+    } finally {
+      if (seq === requestSeq.current) {
+        setIsLoadingMore(false);
+      }
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -174,15 +189,16 @@ export function ClientsTable() {
           </TableBody>
         </Table>
       )}
-      {hasMore ? (
+      {hasMore && !isLoading ? (
         <Button
           type="button"
           variant="outline"
+          disabled={isLoadingMore}
           onClick={() => {
-            void load(cursor, true);
+            void handleLoadMore();
           }}
         >
-          Charger plus
+          {isLoadingMore ? 'Chargement…' : 'Charger plus'}
         </Button>
       ) : null}
     </div>

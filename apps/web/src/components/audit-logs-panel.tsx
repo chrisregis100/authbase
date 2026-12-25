@@ -41,6 +41,8 @@ export function AuditLogsPanel() {
   const [formError, setFormError] = useState<string | undefined>();
   const [requestId, setRequestId] = useState<string | undefined>();
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const requestSeq = useRef(0);
   const detailRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -49,47 +51,83 @@ export function AuditLogsPanel() {
     }
   }, [selected]);
 
-  const load = async (nextCursor?: string, append = false) => {
-    const result = await apiGet(
-      withQuery('/api/v1/admin/audit-logs', {
-        eventType: eventType || undefined,
-        outcome: outcome || undefined,
-        clientId: clientId.trim() || undefined,
-        from: toIsoFilter(from),
-        to: toIsoFilter(to),
-        cursor: nextCursor,
-      }),
-      (value) => ListAuditLogsResponseSchema.parse(value),
-    );
-    if (!result.ok) {
-      if (result.status === 401) {
-        window.location.assign('/login?returnTo=/admin/audit-logs');
-        return;
-      }
-      setFormError(apiErrorMessage(result.error, result.status));
-      setRequestId(requestIdOf(result.error, result.status));
-      return;
-    }
-    setItems((current) => (append ? [...current, ...result.data.items] : result.data.items));
-    setCursor(result.data.pageInfo.nextCursor ?? undefined);
-    setHasMore(result.data.pageInfo.hasMore);
-  };
-
   useEffect(() => {
-    let cancelled = false;
+    const seq = ++requestSeq.current;
     async function start(): Promise<void> {
       setIsLoading(true);
+      setIsLoadingMore(false);
       setFormError(undefined);
-      await load();
-      if (!cancelled) {
-        setIsLoading(false);
+      setHasMore(false);
+      const result = await apiGet(
+        withQuery('/api/v1/admin/audit-logs', {
+          eventType: eventType || undefined,
+          outcome: outcome || undefined,
+          clientId: clientId.trim() || undefined,
+          from: toIsoFilter(from),
+          to: toIsoFilter(to),
+        }),
+        (value) => ListAuditLogsResponseSchema.parse(value),
+      );
+      if (seq !== requestSeq.current) {
+        return;
       }
+      if (!result.ok) {
+        if (result.status === 401) {
+          window.location.assign('/login?returnTo=/admin/audit-logs');
+          return;
+        }
+        setFormError(apiErrorMessage(result.error, result.status));
+        setRequestId(requestIdOf(result.error, result.status));
+        setIsLoading(false);
+        return;
+      }
+      setItems(result.data.items);
+      setCursor(result.data.pageInfo.nextCursor ?? undefined);
+      setHasMore(result.data.pageInfo.hasMore);
+      setIsLoading(false);
     }
     void start();
-    return () => {
-      cancelled = true;
-    };
   }, [clientId, eventType, from, outcome, to]);
+
+  const handleLoadMore = async () => {
+    if (isLoading || isLoadingMore || cursor === undefined) {
+      return;
+    }
+    const seq = requestSeq.current;
+    setIsLoadingMore(true);
+    try {
+      const result = await apiGet(
+        withQuery('/api/v1/admin/audit-logs', {
+          eventType: eventType || undefined,
+          outcome: outcome || undefined,
+          clientId: clientId.trim() || undefined,
+          from: toIsoFilter(from),
+          to: toIsoFilter(to),
+          cursor,
+        }),
+        (value) => ListAuditLogsResponseSchema.parse(value),
+      );
+      if (seq !== requestSeq.current) {
+        return;
+      }
+      if (!result.ok) {
+        if (result.status === 401) {
+          window.location.assign('/login?returnTo=/admin/audit-logs');
+          return;
+        }
+        setFormError(apiErrorMessage(result.error, result.status));
+        setRequestId(requestIdOf(result.error, result.status));
+        return;
+      }
+      setItems((current) => [...current, ...result.data.items]);
+      setCursor(result.data.pageInfo.nextCursor ?? undefined);
+      setHasMore(result.data.pageInfo.hasMore);
+    } finally {
+      if (seq === requestSeq.current) {
+        setIsLoadingMore(false);
+      }
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -201,15 +239,16 @@ export function AuditLogsPanel() {
           </TableBody>
         </Table>
       )}
-      {hasMore ? (
+      {hasMore && !isLoading ? (
         <Button
           type="button"
           variant="outline"
+          disabled={isLoadingMore}
           onClick={() => {
-            void load(cursor, true);
+            void handleLoadMore();
           }}
         >
-          Charger plus
+          {isLoadingMore ? 'Chargement…' : 'Charger plus'}
         </Button>
       ) : null}
       {selected ? (
