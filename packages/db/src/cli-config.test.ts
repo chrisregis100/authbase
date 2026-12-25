@@ -161,6 +161,12 @@ describe('resolveCliConfig', () => {
     `postgres://localhost:4711/${SECRET}@localhost:5432/db`,
     `postgres://authbase:4711?${SECRET}=x@localhost:5432/authbase`,
     `postgres://authbase:4711#${SECRET}=x@localhost:5432/authbase`,
+    `postgres://authbase:4711/${SECRET}@dbhost/authbase`,
+    `postgres://authbase:4711/${SECRET}@db-host/authbase`,
+    `postgres://authbase:4711?${SECRET}@dbhost/authbase`,
+    `postgres://authbase:4711#${SECRET}@dbhost/authbase`,
+    `postgres://authbase:4711?${SECRET}@db-host/authbase`,
+    `postgres://authbase:4711#${SECRET}@db-host/authbase`,
   ])('refuses the invalid DATABASE_URL "%s" without echoing it', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -197,6 +203,12 @@ describe('resolveCliConfig', () => {
     `postgres://authbase:4711?${SECRET}=x@localhost:5432/authbase`,
     `postgres://authbase:4711#${SECRET}=x@localhost:5432/authbase`,
     `postgres://authbase:p@ss/${SECRET}@dbhost:5432/authbase`,
+    `postgres://authbase:4711/${SECRET}@dbhost/authbase`,
+    `postgres://authbase:4711/${SECRET}@db-host/authbase`,
+    `postgres://authbase:4711?${SECRET}@dbhost/authbase`,
+    `postgres://authbase:4711#${SECRET}@dbhost/authbase`,
+    `postgres://authbase:4711?${SECRET}@db-host/authbase`,
+    `postgres://authbase:4711#${SECRET}@db-host/authbase`,
   ])('refuses "%s" when an "@" follows the authority, without echoing the password', (url) => {
     for (const command of ['migrate', 'reset'] as const) {
       const message = refusal(resolve(command, url, '--allow-remote'));
@@ -299,6 +311,14 @@ describe('resolveCliConfig', () => {
     {
       url: `postgres://authbase:${SECRET}@db-host:5432/authbase`,
       target: 'db-host:5432/authbase',
+    },
+    {
+      url: `postgres://authbase:${SECRET}@dbhost/authbase`,
+      target: 'dbhost:5432/authbase',
+    },
+    {
+      url: 'postgres://localhost:5432/db@name',
+      target: 'localhost:5432/db@name',
     },
   ])('still accepts the legitimate URL $url', ({ url, target }) => {
     const config = accepted(resolve('migrate', url));
