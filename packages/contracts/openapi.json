@@ -1,0 +1,3127 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AuthBase SSO internal API",
+    "version": "1.0.0",
+    "description": "Endpoints served by `apps/idp-api` to `apps/web`. The OAuth 2.0 and OpenID Connect endpoints (`/oauth/*`, `/.well-known/*`) are described by their own specifications."
+  },
+  "servers": [
+    { "url": "/", "description": "Public origin of AuthBase, behind the reverse proxy." }
+  ],
+  "tags": [
+    { "name": "health", "description": "Liveness and readiness probes." },
+    { "name": "auth", "description": "Account creation, sign-in and password recovery." },
+    {
+      "name": "interactions",
+      "description": "Interactive steps of an OIDC authorization request."
+    },
+    { "name": "account", "description": "Self-service portal of the signed-in user." },
+    {
+      "name": "admin",
+      "description": "Administration console: OAuth clients, audit log and signing keys."
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-authbase_sid",
+        "description": "Session cookie. Administration endpoints also require the `admin` role."
+      },
+      "interactionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-authbase_interaction",
+        "description": "Interaction cookie set by `/oauth/authorize`; it must match the `uid` of the path."
+      },
+      "csrfToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "Double-submit token: must equal the token of the `__Host-authbase_csrf` cookie. The `Origin` header must also be the public origin of AuthBase."
+      }
+    },
+    "schemas": {
+      "ValidationErrorDetails": {
+        "type": "object",
+        "properties": {
+          "fieldErrors": {
+            "type": "object",
+            "additionalProperties": { "type": "array", "items": { "type": "string" } }
+          },
+          "formErrors": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["fieldErrors"]
+      },
+      "PasswordPolicyViolationDetails": {
+        "type": "object",
+        "properties": {
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "too_short",
+                "too_long",
+                "contains_email_local_part",
+                "same_as_current",
+                "compromised"
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": ["violations"]
+      },
+      "AccountLockedDetails": {
+        "type": "object",
+        "properties": { "retryAfterSec": { "type": "integer", "minimum": 0 } },
+        "required": ["retryAfterSec"]
+      },
+      "HealthzResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["ok"] },
+          "service": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 },
+          "uptimeSec": { "type": "number", "minimum": 0 }
+        },
+        "required": ["status", "service", "version", "uptimeSec"]
+      },
+      "ReadyzResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["ready"] },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "postgres": { "type": "string", "enum": ["ok"] },
+              "redis": { "type": "string", "enum": ["ok"] },
+              "jwks": { "type": "string", "enum": ["ok"] }
+            },
+            "required": ["postgres", "redis", "jwks"]
+          }
+        },
+        "required": ["status", "checks"]
+      },
+      "ReadyzUnavailableResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["not_ready"] },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "postgres": { "type": "string", "enum": ["ok", "error"] },
+              "redis": { "type": "string", "enum": ["ok", "error"] },
+              "jwks": { "type": "string", "enum": ["ok", "error"] }
+            },
+            "required": ["postgres", "redis", "jwks"]
+          }
+        },
+        "required": ["status", "checks"]
+      },
+      "GetCsrfTokenResponse": {
+        "type": "object",
+        "properties": { "csrfToken": { "type": "string", "minLength": 1 } },
+        "required": ["csrfToken"]
+      },
+      "ApiError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "VALIDATION_ERROR",
+              "INVALID_REDIRECT_URI",
+              "TOKEN_INVALID_OR_EXPIRED",
+              "CURRENT_PASSWORD_INVALID",
+              "UNAUTHORIZED",
+              "INVALID_CREDENTIALS",
+              "MFA_INVALID_CODE",
+              "FORBIDDEN",
+              "CSRF_INVALID",
+              "EMAIL_NOT_VERIFIED",
+              "CLIENT_DISABLED",
+              "INTERACTION_NOT_FOUND",
+              "CLIENT_NOT_FOUND",
+              "SESSION_NOT_FOUND",
+              "CONSENT_NOT_FOUND",
+              "CLIENT_ID_CONFLICT",
+              "KEY_ROTATION_CONFLICT",
+              "INTERACTION_EXPIRED",
+              "PASSWORD_POLICY_VIOLATION",
+              "ACCOUNT_LOCKED",
+              "RATE_LIMITED",
+              "INTERNAL_ERROR",
+              "SERVICE_UNAVAILABLE"
+            ]
+          },
+          "message": { "type": "string", "minLength": 1 },
+          "details": { "type": "object", "additionalProperties": {} },
+          "requestId": { "type": "string", "minLength": 1 }
+        },
+        "required": ["code", "message", "requestId"],
+        "description": "`details` is a `ValidationErrorDetails` for `VALIDATION_ERROR` and `INVALID_REDIRECT_URI`, a `PasswordPolicyViolationDetails` for `PASSWORD_POLICY_VIOLATION` and an `AccountLockedDetails` for `ACCOUNT_LOCKED`. It is optional for every other code."
+      },
+      "GetSessionResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": { "authenticated": { "type": "boolean", "enum": [false] } },
+            "required": ["authenticated"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "authenticated": { "type": "boolean", "enum": [true] },
+              "user": { "$ref": "#/components/schemas/SessionUser" },
+              "session": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string", "format": "uuid" },
+                  "amr": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["pwd", "otp", "hwk", "user"] },
+                    "minItems": 1
+                  },
+                  "authTime": { "type": "string", "format": "date-time" },
+                  "expiresAt": { "type": "string", "format": "date-time" }
+                },
+                "required": ["id", "amr", "authTime", "expiresAt"]
+              }
+            },
+            "required": ["authenticated", "user", "session"]
+          }
+        ]
+      },
+      "SessionUser": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "email": { "type": "string" },
+          "name": { "type": "string" },
+          "avatarUrl": { "type": ["string", "null"] },
+          "role": { "type": "string", "enum": ["user", "admin"] },
+          "emailVerified": { "type": "boolean" },
+          "mfaEnabled": { "type": "boolean" }
+        },
+        "required": ["id", "email", "name", "avatarUrl", "role", "emailVerified", "mfaEnabled"]
+      },
+      "Accepted": {
+        "type": "object",
+        "properties": { "message": { "type": "string", "minLength": 1 } },
+        "required": ["message"]
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string", "maxLength": 254, "format": "email" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 }
+        },
+        "required": ["email", "password", "name"],
+        "additionalProperties": false
+      },
+      "LoginResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": { "type": "string", "enum": ["authenticated"] },
+              "user": { "$ref": "#/components/schemas/SessionUser" }
+            },
+            "required": ["status", "user"]
+          },
+          { "$ref": "#/components/schemas/MfaRequired" }
+        ]
+      },
+      "MfaRequired": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["mfa_required"] },
+          "mfaChallengeId": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "required": ["status", "mfaChallengeId"]
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string", "maxLength": 254, "format": "email" },
+          "password": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "rememberMe": { "type": "boolean" }
+        },
+        "required": ["email", "password"],
+        "additionalProperties": false
+      },
+      "VerifyEmailResponse": {
+        "type": "object",
+        "properties": { "verified": { "type": "boolean", "enum": [true] } },
+        "required": ["verified"]
+      },
+      "VerifyEmailRequest": {
+        "type": "object",
+        "properties": { "token": { "type": "string", "minLength": 1, "maxLength": 512 } },
+        "required": ["token"],
+        "additionalProperties": false
+      },
+      "ResendVerificationRequest": {
+        "type": "object",
+        "properties": { "email": { "type": "string", "maxLength": 254, "format": "email" } },
+        "additionalProperties": false
+      },
+      "ForgotPasswordRequest": {
+        "type": "object",
+        "properties": { "email": { "type": "string", "maxLength": 254, "format": "email" } },
+        "required": ["email"],
+        "additionalProperties": false
+      },
+      "ResetPasswordResponse": {
+        "type": "object",
+        "properties": { "reset": { "type": "boolean", "enum": [true] } },
+        "required": ["reset"]
+      },
+      "ResetPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "token": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "newPassword": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        },
+        "required": ["token", "newPassword"],
+        "additionalProperties": false
+      },
+      "GetInteractionResponse": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "prompt": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "enum": ["login", "consent"] },
+              "reasons": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["name", "reasons"]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "scope": { "type": "string" },
+              "prompt": { "type": "string" },
+              "loginHint": { "type": "string" }
+            },
+            "required": ["scope"]
+          },
+          "client": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "name": { "type": "string" },
+              "description": { "type": ["string", "null"] },
+              "logoUrl": { "type": ["string", "null"] },
+              "domain": { "type": "string", "minLength": 1 },
+              "isFirstParty": { "type": "boolean" }
+            },
+            "required": ["clientId", "name", "description", "logoUrl", "domain", "isFirstParty"]
+          },
+          "requestedScopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "label": { "type": "string" },
+                "description": { "type": "string" },
+                "alreadyGranted": { "type": "boolean" }
+              },
+              "required": ["name", "label", "description", "alreadyGranted"]
+            }
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "email": { "type": "string" },
+              "name": { "type": "string" },
+              "avatarUrl": { "type": ["string", "null"] },
+              "emailVerified": { "type": "boolean" }
+            },
+            "required": ["id", "email", "name", "avatarUrl", "emailVerified"]
+          },
+          "mfaRequired": { "type": "boolean" }
+        },
+        "required": ["uid", "prompt", "params", "client", "requestedScopes"]
+      },
+      "InteractionLoginResponse": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/InteractionRedirect" },
+          { "$ref": "#/components/schemas/MfaRequired" }
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "redirect": "#/components/schemas/InteractionRedirect",
+            "mfa_required": "#/components/schemas/MfaRequired"
+          }
+        }
+      },
+      "InteractionRedirect": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["redirect"] },
+          "redirectTo": { "type": "string", "pattern": "^\\/oauth\\/authorize\\/[A-Za-z0-9_-]+$" }
+        },
+        "required": ["status", "redirectTo"]
+      },
+      "InteractionConsentRequest": {
+        "type": "object",
+        "properties": {
+          "approvedScopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["openid", "profile", "email", "offline_access"] },
+            "minItems": 1
+          }
+        },
+        "required": ["approvedScopes"],
+        "additionalProperties": false
+      },
+      "GetProfileResponse": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "email": { "type": "string" },
+          "emailVerified": { "type": "boolean" },
+          "name": { "type": "string" },
+          "avatarUrl": { "type": ["string", "null"] },
+          "role": { "type": "string", "enum": ["user", "admin"] },
+          "mfaEnabled": { "type": "boolean" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "id",
+          "email",
+          "emailVerified",
+          "name",
+          "avatarUrl",
+          "role",
+          "mfaEnabled",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "UpdateProfileResponse": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "email": { "type": "string" },
+          "name": { "type": "string" },
+          "avatarUrl": { "type": ["string", "null"] },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["id", "email", "name", "avatarUrl", "updatedAt"]
+      },
+      "UpdateProfileRequest": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "avatarUrl": { "type": ["string", "null"], "maxLength": 512, "format": "uri" }
+        },
+        "additionalProperties": false
+      },
+      "ChangePasswordResponse": {
+        "type": "object",
+        "properties": {
+          "rotated": { "type": "boolean", "enum": [true] },
+          "revokedOtherSessionsCount": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["rotated", "revokedOtherSessionsCount"]
+      },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "properties": {
+          "currentPassword": { "type": "string", "minLength": 1, "maxLength": 1024 },
+          "newPassword": { "type": "string", "minLength": 1, "maxLength": 1024 }
+        },
+        "required": ["currentPassword", "newPassword"],
+        "additionalProperties": false
+      },
+      "ListSessionsResponse": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AccountSession" } }
+        },
+        "required": ["items"]
+      },
+      "AccountSession": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "isCurrent": { "type": "boolean" },
+          "deviceLabel": { "type": "string" },
+          "ipAddress": { "type": ["string", "null"] },
+          "amr": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["pwd", "otp", "hwk", "user"] },
+            "minItems": 1
+          },
+          "authTime": { "type": "string", "format": "date-time" },
+          "lastActiveAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "id",
+          "isCurrent",
+          "deviceLabel",
+          "ipAddress",
+          "amr",
+          "authTime",
+          "lastActiveAt",
+          "expiresAt",
+          "createdAt"
+        ]
+      },
+      "RevokeSessionsResponse": {
+        "type": "object",
+        "properties": { "revokedCount": { "type": "integer", "minimum": 0 } },
+        "required": ["revokedCount"]
+      },
+      "ListAuthorizedAppsResponse": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AuthorizedApp" } }
+        },
+        "required": ["items"]
+      },
+      "AuthorizedApp": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": { "type": "string" },
+          "description": { "type": ["string", "null"] },
+          "logoUrl": { "type": ["string", "null"] },
+          "isFirstParty": { "type": "boolean" },
+          "scopes": { "type": "array", "items": { "type": "string" } },
+          "grantedAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "description",
+          "logoUrl",
+          "isFirstParty",
+          "scopes",
+          "grantedAt",
+          "updatedAt"
+        ]
+      },
+      "ListClientsResponse": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/OAuthClient" } },
+          "pageInfo": { "$ref": "#/components/schemas/PageInfo" }
+        },
+        "required": ["items", "pageInfo"]
+      },
+      "OAuthClient": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "name": { "type": "string" },
+          "description": { "type": ["string", "null"] },
+          "logoUrl": { "type": ["string", "null"] },
+          "clientType": { "type": "string", "enum": ["confidential", "public"] },
+          "isFirstParty": { "type": "boolean" },
+          "redirectUris": { "type": "array", "items": { "type": "string" } },
+          "postLogoutRedirectUris": { "type": "array", "items": { "type": "string" } },
+          "backchannelLogoutUri": { "type": ["string", "null"] },
+          "allowedScopes": { "type": "array", "items": { "type": "string" } },
+          "grantTypes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["authorization_code", "refresh_token"] }
+          },
+          "requirePkce": { "type": "boolean", "enum": [true] },
+          "requireConsent": { "type": "boolean" },
+          "status": { "type": "string", "enum": ["active", "disabled"] },
+          "createdBy": { "type": ["string", "null"], "format": "uuid" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "id",
+          "clientId",
+          "name",
+          "description",
+          "logoUrl",
+          "clientType",
+          "isFirstParty",
+          "redirectUris",
+          "postLogoutRedirectUris",
+          "backchannelLogoutUri",
+          "allowedScopes",
+          "grantTypes",
+          "requirePkce",
+          "requireConsent",
+          "status",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "PageInfo": {
+        "type": "object",
+        "properties": {
+          "nextCursor": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "hasMore": { "type": "boolean" }
+        },
+        "required": ["nextCursor", "hasMore"]
+      },
+      "CreateClientResponse": {
+        "type": "object",
+        "properties": {
+          "client": { "$ref": "#/components/schemas/OAuthClient" },
+          "clientSecret": { "type": "string", "minLength": 1 }
+        },
+        "required": ["client"]
+      },
+      "CreateClientRequest": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "description": { "type": ["string", "null"], "maxLength": 500 },
+          "logoUrl": { "type": ["string", "null"], "maxLength": 512, "format": "uri" },
+          "clientType": { "type": "string", "enum": ["confidential", "public"] },
+          "isFirstParty": { "type": "boolean", "default": false },
+          "requireConsent": { "type": "boolean", "default": true },
+          "redirectUris": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 2048, "format": "uri" },
+            "minItems": 1
+          },
+          "postLogoutRedirectUris": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 2048, "format": "uri" },
+            "default": []
+          },
+          "backchannelLogoutUri": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "format": "uri"
+          },
+          "allowedScopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["openid", "profile", "email", "offline_access"] },
+            "minItems": 1
+          },
+          "grantTypes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["authorization_code", "refresh_token"] },
+            "minItems": 1
+          }
+        },
+        "required": ["name", "clientType", "redirectUris", "allowedScopes", "grantTypes"],
+        "additionalProperties": false
+      },
+      "ClientResponse": {
+        "type": "object",
+        "properties": { "client": { "$ref": "#/components/schemas/OAuthClient" } },
+        "required": ["client"]
+      },
+      "UpdateClientRequest": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "description": { "type": ["string", "null"], "maxLength": 500 },
+          "logoUrl": { "type": ["string", "null"], "maxLength": 512, "format": "uri" },
+          "isFirstParty": { "type": "boolean" },
+          "requireConsent": { "type": "boolean" },
+          "redirectUris": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 2048, "format": "uri" },
+            "minItems": 1
+          },
+          "postLogoutRedirectUris": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 2048, "format": "uri" }
+          },
+          "backchannelLogoutUri": {
+            "type": ["string", "null"],
+            "maxLength": 2048,
+            "format": "uri"
+          },
+          "allowedScopes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["openid", "profile", "email", "offline_access"] },
+            "minItems": 1
+          },
+          "grantTypes": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["authorization_code", "refresh_token"] },
+            "minItems": 1
+          },
+          "status": { "type": "string", "enum": ["active", "disabled"] },
+          "revokeActiveTokens": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      },
+      "RotateClientSecretResponse": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "clientSecret": { "type": "string", "minLength": 1 },
+          "previousSecretExpiresAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["clientId", "clientSecret"]
+      },
+      "RotateClientSecretRequest": {
+        "type": "object",
+        "properties": { "gracePeriodHours": { "type": "integer", "minimum": 0, "maximum": 0 } },
+        "additionalProperties": false
+      },
+      "ListAuditLogsResponse": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AuditLogEntry" } },
+          "pageInfo": { "$ref": "#/components/schemas/PageInfo" }
+        },
+        "required": ["items", "pageInfo"]
+      },
+      "AuditLogEntry": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "eventType": {
+            "type": "string",
+            "enum": [
+              "auth.register",
+              "auth.email_verified",
+              "auth.login_success",
+              "auth.login_failed",
+              "auth.account_locked",
+              "auth.mfa_challenge_success",
+              "auth.mfa_challenge_failed",
+              "auth.logout",
+              "auth.password_reset_requested",
+              "auth.password_reset_completed",
+              "auth.password_changed",
+              "oidc.authorize_granted",
+              "oidc.authorize_denied",
+              "oidc.code_exchanged",
+              "oidc.code_reuse_blocked",
+              "oidc.token_refreshed",
+              "oidc.refresh_reuse_detected",
+              "oidc.token_revoked",
+              "oidc.backchannel_logout_sent",
+              "oidc.backchannel_logout_failed",
+              "session.created",
+              "session.rotated",
+              "session.revoked",
+              "session.revoked_all",
+              "consent.granted",
+              "consent.updated",
+              "consent.revoked",
+              "account.profile_updated",
+              "account.mfa_enabled",
+              "account.mfa_disabled",
+              "account.recovery_codes_regenerated",
+              "admin.access_denied",
+              "admin.client_created",
+              "admin.client_updated",
+              "admin.client_disabled",
+              "admin.client_deleted",
+              "admin.client_secret_rotated",
+              "admin.jwks_key_created",
+              "admin.jwks_key_activated",
+              "admin.jwks_key_revoked"
+            ]
+          },
+          "outcome": { "type": "string", "enum": ["success", "failure", "denied"] },
+          "actorUserId": { "type": ["string", "null"], "format": "uuid" },
+          "targetUserId": { "type": ["string", "null"], "format": "uuid" },
+          "clientId": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "sessionId": { "type": ["string", "null"], "format": "uuid" },
+          "ipAddress": { "type": ["string", "null"] },
+          "userAgent": { "type": ["string", "null"] },
+          "requestId": { "type": "string", "minLength": 1 },
+          "metadata": { "type": "object", "additionalProperties": {} },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "id",
+          "eventType",
+          "outcome",
+          "actorUserId",
+          "targetUserId",
+          "clientId",
+          "sessionId",
+          "ipAddress",
+          "userAgent",
+          "requestId",
+          "metadata",
+          "createdAt"
+        ]
+      },
+      "ListSigningKeysResponse": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/SigningKey" } }
+        },
+        "required": ["items"]
+      },
+      "SigningKey": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "kid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "algorithm": { "type": "string", "enum": ["RS256", "ES256"] },
+          "status": { "type": "string", "enum": ["next", "active", "verify_only", "revoked"] },
+          "thumbprint": { "type": "string", "minLength": 1 },
+          "activatedAt": { "type": ["string", "null"], "format": "date-time" },
+          "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+          "revokedAt": { "type": ["string", "null"], "format": "date-time" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "id",
+          "kid",
+          "algorithm",
+          "status",
+          "thumbprint",
+          "activatedAt",
+          "expiresAt",
+          "revokedAt",
+          "createdAt"
+        ]
+      },
+      "RotateSigningKeyResponse": {
+        "type": "object",
+        "properties": { "key": { "$ref": "#/components/schemas/SigningKey" } },
+        "required": ["key"]
+      },
+      "RotateSigningKeyRequest": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["prepare_next", "promote_next"] },
+          "algorithm": { "type": "string", "enum": ["RS256", "ES256"] }
+        },
+        "required": ["action"],
+        "additionalProperties": false
+      },
+      "RevokeSigningKeyResponse": {
+        "type": "object",
+        "properties": {
+          "revokedKid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "newActiveKid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": ["revokedKid"]
+      },
+      "RevokeSigningKeyRequest": {
+        "type": "object",
+        "properties": { "reason": { "type": "string", "minLength": 1, "maxLength": 500 } },
+        "required": ["reason"],
+        "additionalProperties": false
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "summary": "Liveness probe",
+        "tags": ["health"],
+        "security": [],
+        "x-authbase-auth": [],
+        "x-authbase-error-codes": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/HealthzResponse" } }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "readyz",
+        "summary": "Readiness probe",
+        "tags": ["health"],
+        "security": [],
+        "x-authbase-auth": [],
+        "x-authbase-error-codes": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ReadyzResponse" } }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ReadyzUnavailableResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/csrf": {
+      "get": {
+        "operationId": "getCsrfToken",
+        "summary": "Issue a CSRF token and set the CSRF cookie",
+        "tags": ["auth"],
+        "security": [],
+        "x-authbase-auth": [],
+        "x-authbase-error-codes": ["INTERNAL_ERROR", "SERVICE_UNAVAILABLE"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GetCsrfTokenResponse" }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Describe the current session, if any",
+        "tags": ["auth"],
+        "security": [],
+        "x-authbase-auth": [],
+        "x-authbase-error-codes": ["INTERNAL_ERROR", "SERVICE_UNAVAILABLE"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GetSessionResponse" }
+              }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "operationId": "register",
+        "summary": "Create an account",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "PASSWORD_POLICY_VIOLATION",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/RegisterRequest" } }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Accepted" } }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "422": {
+            "description": "`PASSWORD_POLICY_VIOLATION`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "summary": "Sign in with email and password",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_CREDENTIALS",
+          "CSRF_INVALID",
+          "ACCOUNT_LOCKED",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/LoginResponse" } }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`INVALID_CREDENTIALS`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "423": {
+            "description": "`ACCOUNT_LOCKED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "Sign out of AuthBase",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": ["CSRF_INVALID", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE"],
+        "responses": {
+          "204": { "description": "No Content" },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email": {
+      "post": {
+        "operationId": "verifyEmail",
+        "summary": "Confirm an email address",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "TOKEN_INVALID_OR_EXPIRED",
+          "CSRF_INVALID",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/VerifyEmailRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/VerifyEmailResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`, `TOKEN_INVALID_OR_EXPIRED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/resend-verification": {
+      "post": {
+        "operationId": "resendVerification",
+        "summary": "Send the verification email again",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResendVerificationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Accepted" } }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/forgot-password": {
+      "post": {
+        "operationId": "forgotPassword",
+        "summary": "Request a password reset link",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ForgotPasswordRequest" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Accepted" } }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/reset-password": {
+      "post": {
+        "operationId": "resetPassword",
+        "summary": "Set a new password with a reset token",
+        "tags": ["auth"],
+        "security": [{ "csrfToken": [] }],
+        "x-authbase-auth": ["csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "TOKEN_INVALID_OR_EXPIRED",
+          "CSRF_INVALID",
+          "PASSWORD_POLICY_VIOLATION",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResetPasswordRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ResetPasswordResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`, `TOKEN_INVALID_OR_EXPIRED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "422": {
+            "description": "`PASSWORD_POLICY_VIOLATION`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interactions/{uid}": {
+      "get": {
+        "operationId": "getInteraction",
+        "summary": "Read the context of an OIDC interaction",
+        "tags": ["interactions"],
+        "security": [{ "interactionCookie": [] }],
+        "x-authbase-auth": ["interaction"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CLIENT_DISABLED",
+          "INTERACTION_NOT_FOUND",
+          "INTERACTION_EXPIRED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": true,
+            "name": "uid",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GetInteractionResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CLIENT_DISABLED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`INTERACTION_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "410": {
+            "description": "`INTERACTION_EXPIRED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interactions/{uid}/login": {
+      "post": {
+        "operationId": "interactionLogin",
+        "summary": "Sign in within an OIDC interaction",
+        "tags": ["interactions"],
+        "security": [{ "interactionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["interaction", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_CREDENTIALS",
+          "CSRF_INVALID",
+          "EMAIL_NOT_VERIFIED",
+          "CLIENT_DISABLED",
+          "INTERACTION_NOT_FOUND",
+          "INTERACTION_EXPIRED",
+          "ACCOUNT_LOCKED",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": true,
+            "name": "uid",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/InteractionLoginResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`INVALID_CREDENTIALS`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `EMAIL_NOT_VERIFIED`, `CLIENT_DISABLED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`INTERACTION_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "410": {
+            "description": "`INTERACTION_EXPIRED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "423": {
+            "description": "`ACCOUNT_LOCKED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interactions/{uid}/consent": {
+      "post": {
+        "operationId": "interactionConsent",
+        "summary": "Approve the scopes requested by the client",
+        "tags": ["interactions"],
+        "security": [{ "interactionCookie": [], "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["interaction", "session", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "CSRF_INVALID",
+          "EMAIL_NOT_VERIFIED",
+          "CLIENT_DISABLED",
+          "INTERACTION_NOT_FOUND",
+          "INTERACTION_EXPIRED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": true,
+            "name": "uid",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/InteractionConsentRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/InteractionRedirect" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `EMAIL_NOT_VERIFIED`, `CLIENT_DISABLED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`INTERACTION_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "410": {
+            "description": "`INTERACTION_EXPIRED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/interactions/{uid}/abort": {
+      "post": {
+        "operationId": "interactionAbort",
+        "summary": "Deny the authorization request",
+        "tags": ["interactions"],
+        "security": [{ "interactionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["interaction", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "INTERACTION_NOT_FOUND",
+          "INTERACTION_EXPIRED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": true,
+            "name": "uid",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/InteractionRedirect" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`INTERACTION_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "410": {
+            "description": "`INTERACTION_EXPIRED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "summary": "Read the profile of the signed-in user",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["session"],
+        "x-authbase-error-codes": ["UNAUTHORIZED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GetProfileResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateProfile",
+        "summary": "Update the name or the avatar",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["session", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "CSRF_INVALID",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateProfileRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UpdateProfileResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/password": {
+      "post": {
+        "operationId": "changePassword",
+        "summary": "Change the password of the signed-in user",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["session", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CURRENT_PASSWORD_INVALID",
+          "UNAUTHORIZED",
+          "CSRF_INVALID",
+          "PASSWORD_POLICY_VIOLATION",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ChangePasswordRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ChangePasswordResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`, `CURRENT_PASSWORD_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "422": {
+            "description": "`PASSWORD_POLICY_VIOLATION`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/sessions": {
+      "get": {
+        "operationId": "listSessions",
+        "summary": "List the active sessions of the signed-in user",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["session"],
+        "x-authbase-error-codes": ["UNAUTHORIZED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ListSessionsResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revokeSessions",
+        "summary": "Revoke the other sessions, or all of them",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["session", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "CSRF_INVALID",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": { "type": "string", "enum": ["others", "all"], "default": "others" },
+            "required": false,
+            "name": "scope",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RevokeSessionsResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/sessions/{sessionId}": {
+      "delete": {
+        "operationId": "revokeSession",
+        "summary": "Revoke one session",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["session", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "CSRF_INVALID",
+          "SESSION_NOT_FOUND",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "sessionId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": { "description": "No Content" },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`SESSION_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/apps": {
+      "get": {
+        "operationId": "listAuthorizedApps",
+        "summary": "List the applications the user has authorized",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["session"],
+        "x-authbase-error-codes": ["UNAUTHORIZED", "INTERNAL_ERROR", "SERVICE_UNAVAILABLE"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ListAuthorizedAppsResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/apps/{clientId}": {
+      "delete": {
+        "operationId": "revokeAuthorizedApp",
+        "summary": "Revoke the consent given to an application",
+        "tags": ["account"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["session", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "CSRF_INVALID",
+          "CONSENT_NOT_FOUND",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": true,
+            "name": "clientId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": { "description": "No Content" },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`CONSENT_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/clients": {
+      "get": {
+        "operationId": "listClients",
+        "summary": "List OAuth clients",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["admin"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["active", "disabled"] },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "required": false,
+            "name": "search",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ListClientsResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createClient",
+        "summary": "Register an OAuth client",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["admin", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_REDIRECT_URI",
+          "CSRF_INVALID",
+          "CLIENT_ID_CONFLICT",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/CreateClientRequest" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateClientResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`, `INVALID_REDIRECT_URI`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "`CLIENT_ID_CONFLICT`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/clients/{id}": {
+      "get": {
+        "operationId": "getClient",
+        "summary": "Read an OAuth client",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["admin"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CLIENT_NOT_FOUND",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ClientResponse" } }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`CLIENT_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateClient",
+        "summary": "Update, enable or disable an OAuth client",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["admin", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "INVALID_REDIRECT_URI",
+          "CSRF_INVALID",
+          "CLIENT_NOT_FOUND",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/UpdateClientRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ClientResponse" } }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`, `INVALID_REDIRECT_URI`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`CLIENT_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteClient",
+        "summary": "Delete an OAuth client",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["admin", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "CLIENT_NOT_FOUND",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": { "description": "No Content" },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`CLIENT_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/clients/{id}/rotate-secret": {
+      "post": {
+        "operationId": "rotateClientSecret",
+        "summary": "Rotate the secret of a confidential client",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["admin", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "CLIENT_NOT_FOUND",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RotateClientSecretRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RotateClientSecretResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "`CLIENT_NOT_FOUND`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/audit-logs": {
+      "get": {
+        "operationId": "listAuditLogs",
+        "summary": "Search the audit log",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["admin"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "auth.register",
+                "auth.email_verified",
+                "auth.login_success",
+                "auth.login_failed",
+                "auth.account_locked",
+                "auth.mfa_challenge_success",
+                "auth.mfa_challenge_failed",
+                "auth.logout",
+                "auth.password_reset_requested",
+                "auth.password_reset_completed",
+                "auth.password_changed",
+                "oidc.authorize_granted",
+                "oidc.authorize_denied",
+                "oidc.code_exchanged",
+                "oidc.code_reuse_blocked",
+                "oidc.token_refreshed",
+                "oidc.refresh_reuse_detected",
+                "oidc.token_revoked",
+                "oidc.backchannel_logout_sent",
+                "oidc.backchannel_logout_failed",
+                "session.created",
+                "session.rotated",
+                "session.revoked",
+                "session.revoked_all",
+                "consent.granted",
+                "consent.updated",
+                "consent.revoked",
+                "account.profile_updated",
+                "account.mfa_enabled",
+                "account.mfa_disabled",
+                "account.recovery_codes_regenerated",
+                "admin.access_denied",
+                "admin.client_created",
+                "admin.client_updated",
+                "admin.client_disabled",
+                "admin.client_deleted",
+                "admin.client_secret_rotated",
+                "admin.jwks_key_created",
+                "admin.jwks_key_activated",
+                "admin.jwks_key_revoked"
+              ]
+            },
+            "required": false,
+            "name": "eventType",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": false,
+            "name": "actorUserId",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "uuid" },
+            "required": false,
+            "name": "targetUserId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": false,
+            "name": "clientId",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "enum": ["success", "failure", "denied"] },
+            "required": false,
+            "name": "outcome",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string", "format": "date-time" },
+            "required": false,
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ListAuditLogsResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/keys": {
+      "get": {
+        "operationId": "listSigningKeys",
+        "summary": "List the signing keys",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [] }],
+        "x-authbase-auth": ["admin"],
+        "x-authbase-error-codes": [
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ListSigningKeysResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/keys/rotate": {
+      "post": {
+        "operationId": "rotateSigningKey",
+        "summary": "Prepare the next signing key, or promote it",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["admin", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "KEY_ROTATION_CONFLICT",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RotateSigningKeyRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RotateSigningKeyResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "`KEY_ROTATION_CONFLICT`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/keys/{kid}/revoke": {
+      "post": {
+        "operationId": "revokeSigningKey",
+        "summary": "Revoke a signing key",
+        "tags": ["admin"],
+        "security": [{ "sessionCookie": [], "csrfToken": [] }],
+        "x-authbase-auth": ["admin", "csrf"],
+        "x-authbase-error-codes": [
+          "VALIDATION_ERROR",
+          "CSRF_INVALID",
+          "KEY_ROTATION_CONFLICT",
+          "UNAUTHORIZED",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "INTERNAL_ERROR",
+          "SERVICE_UNAVAILABLE"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "required": true,
+            "name": "kid",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RevokeSigningKeyRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RevokeSigningKeyResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "`VALIDATION_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "`CSRF_INVALID`, `FORBIDDEN`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "`KEY_ROTATION_CONFLICT`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "429": {
+            "description": "`RATE_LIMITED`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "`INTERNAL_ERROR`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "`SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {}
+}
