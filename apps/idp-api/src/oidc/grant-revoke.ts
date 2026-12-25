@@ -13,6 +13,8 @@ import type { Redis } from 'ioredis';
 import { revokeSession } from '../services/session.js';
 
 const REVOKE_REASON_TTL_SEC = 120;
+const GRANT_TOMBSTONE_TTL_SEC = 30 * 24 * 60 * 60;
+const CONSUMED_CODE_TTL_SEC = 30 * 24 * 60 * 60;
 
 export async function markGrantRevokeReason(
   redis: Redis,
@@ -20,6 +22,32 @@ export async function markGrantRevokeReason(
   reason: RefreshTokenRevokedReason,
 ): Promise<void> {
   await redis.set(revokeReasonKey(grantId), reason, 'EX', REVOKE_REASON_TTL_SEC);
+  if (reason === 'reuse_detected' || reason === 'code_reuse_detected') {
+    await redis.set(grantTombstoneKey(grantId), reason, 'EX', GRANT_TOMBSTONE_TTL_SEC);
+  }
+}
+
+export async function isGrantRevoked(redis: Redis, grantId: string): Promise<boolean> {
+  return (await redis.get(grantTombstoneKey(grantId))) !== null;
+}
+
+export async function rememberConsumedCodeGrant(
+  redis: Redis,
+  codeHash: string,
+  grantId: string,
+): Promise<void> {
+  await redis.set(consumedCodeKey(codeHash), grantId, 'EX', CONSUMED_CODE_TTL_SEC);
+}
+
+export async function readConsumedCodeGrant(
+  redis: Redis,
+  codeHash: string,
+): Promise<string | undefined> {
+  const grantId = await redis.get(consumedCodeKey(codeHash));
+  if (grantId === null || grantId.length === 0) {
+    return undefined;
+  }
+  return grantId;
 }
 
 export async function readGrantRevokeReason(
@@ -156,4 +184,12 @@ export async function activeConsentExists(input: {
 
 function revokeReasonKey(grantId: string): string {
   return `oidc:revoke-reason:${grantId}`;
+}
+
+function grantTombstoneKey(grantId: string): string {
+  return `oidc:grant-revoked:${grantId}`;
+}
+
+function consumedCodeKey(codeHash: string): string {
+  return `oidc:consumed-code:${codeHash}`;
 }

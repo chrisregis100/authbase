@@ -34,7 +34,13 @@ import {
   prepareRevokeRequest,
   revokeJwtAccessTokenIfPresented,
 } from './revoke-route.js';
-import { auditTokenOutcome, noteCodeReuseIfNeeded, prepareTokenRequest } from './token-route.js';
+import {
+  auditTokenOutcome,
+  noteCodeReuseIfNeeded,
+  prepareTokenRequest,
+  tokenEndpointLockId,
+  withTokenEndpointLock,
+} from './token-route.js';
 import { applyRefreshReuse, detectRefreshReuse } from './token-security.js';
 import { handleUserInfo } from './userinfo.js';
 
@@ -133,44 +139,51 @@ async function handleToken(c: Context<AppEnv>): Promise<Response> {
   }
   const rawBody = await readIncomingBody(bindings.incoming);
   const snapshot = await prepareTokenRequest(c, rawBody);
-  await noteCodeReuseIfNeeded(c, snapshot);
-  return delegateToProvider(
-    c,
-    {
-      method: 'POST',
-      url: '/oauth/token',
-      body: snapshot.body,
-      ...(snapshot.authorization === undefined ? {} : { authorization: snapshot.authorization }),
-    },
-    async (held) => {
-      const peeked = held.peek();
-      if (
-        snapshot.grantType === 'refresh_token' &&
-        snapshot.refreshToken !== undefined &&
-        peeked.statusCode === 400
-      ) {
-        const reused = await detectRefreshReuse({
-          db: c.get('db'),
-          token: snapshot.refreshToken,
-        });
-        if (reused !== undefined) {
-          await applyRefreshReuse({
+  const lockId = tokenEndpointLockId(snapshot);
+  const run = async (): Promise<Response> => {
+    await noteCodeReuseIfNeeded(c, snapshot);
+    return delegateToProvider(
+      c,
+      {
+        method: 'POST',
+        url: '/oauth/token',
+        body: snapshot.body,
+        ...(snapshot.authorization === undefined ? {} : { authorization: snapshot.authorization }),
+      },
+      async (held) => {
+        const peeked = held.peek();
+        if (
+          snapshot.grantType === 'refresh_token' &&
+          snapshot.refreshToken !== undefined &&
+          peeked.statusCode === 400
+        ) {
+          const reused = await detectRefreshReuse({
             db: c.get('db'),
-            redis: c.get('redis'),
-            logger: c.get('logger'),
-            audit: {
-              ipAddress: c.get('clientIp'),
-              userAgent: c.req.header('user-agent'),
-              requestId: c.get('requestId'),
-            },
-            row: reused,
-            clientPublicId: snapshot.clientId,
+            token: snapshot.refreshToken,
           });
+          if (reused !== undefined) {
+            await applyRefreshReuse({
+              db: c.get('db'),
+              redis: c.get('redis'),
+              logger: c.get('logger'),
+              audit: {
+                ipAddress: c.get('clientIp'),
+                userAgent: c.req.header('user-agent'),
+                requestId: c.get('requestId'),
+              },
+              row: reused,
+              clientPublicId: snapshot.clientId,
+            });
+          }
         }
-      }
-      await auditTokenOutcome(c, snapshot, peeked);
-    },
-  );
+        await auditTokenOutcome(c, snapshot, peeked);
+      },
+    );
+  };
+  if (lockId === undefined) {
+    return run();
+  }
+  return withTokenEndpointLock(c.get('redis'), lockId, run);
 }
 
 async function handleRevoke(c: Context<AppEnv>): Promise<Response> {

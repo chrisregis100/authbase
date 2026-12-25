@@ -184,6 +184,53 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
     expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
   });
 
+  it('revokes issued tokens when a consumed code is replayed after Redis expiry', async () => {
+    const issued = await issueCode(harness, origin, {
+      scope: 'openid profile offline_access',
+    });
+    const first = await exchangeCode(origin, issued);
+    expect(first.status).toBe(200);
+    const tokens = (await first.json()) as TokenResponse;
+    const digest = hashOpaqueToken(issued.code);
+    await harness.redis.del(`oidc:AuthorizationCode:${digest}`);
+
+    const replay = await exchangeCode(origin, issued);
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const userinfo = await fetch(`${origin}/oauth/userinfo`, {
+      headers: { authorization: `Bearer ${tokens.access_token}`, ...PROXY_HEADERS },
+    });
+    expect(userinfo.status).toBe(401);
+    if (tokens.refresh_token !== undefined) {
+      const refreshed = await refresh(origin, tokens.refresh_token);
+      expect(refreshed.status).toBe(400);
+    }
+    expect(await auditEvents(harness)).toContain('oidc.code_reuse_blocked');
+  });
+
+  it('serializes concurrent code exchanges so reuse revocation covers issued tokens', async () => {
+    const issued = await issueCode(harness, origin, {
+      scope: 'openid profile offline_access',
+    });
+    const [left, right] = await Promise.all([
+      exchangeCode(origin, issued),
+      exchangeCode(origin, issued),
+    ]);
+    const statuses = [left.status, right.status].sort();
+    expect(statuses).toEqual([200, 400]);
+    const winner = left.status === 200 ? left : right;
+    const tokens = (await winner.json()) as TokenResponse;
+    const userinfo = await fetch(`${origin}/oauth/userinfo`, {
+      headers: { authorization: `Bearer ${tokens.access_token}`, ...PROXY_HEADERS },
+    });
+    expect(userinfo.status).toBe(401);
+    if (tokens.refresh_token !== undefined) {
+      const refreshed = await refresh(origin, tokens.refresh_token);
+      expect(refreshed.status).toBe(400);
+    }
+  });
+
   it('rotates refresh tokens and revokes the family on reuse (SEC-10)', async () => {
     const issued = await issueCode(harness, origin, {
       scope: 'openid offline_access',
@@ -209,6 +256,32 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
     expect(family.every((row) => row.revokedReason === 'reuse_detected')).toBe(true);
     expect(await auditEvents(harness)).toContain('oidc.refresh_reuse_detected');
     expect(await auditEvents(harness)).toContain('oidc.token_refreshed');
+  });
+
+  it('does not treat a client-revoked refresh token as SEC-10 reuse', async () => {
+    const issued = await issueCode(harness, origin, { scope: 'openid offline_access' });
+    const tokens = (await (await exchangeCode(origin, issued)).json()) as TokenResponse;
+    expect(tokens.refresh_token).toEqual(expect.any(String));
+
+    const revoked = await revoke(
+      origin,
+      tokens.refresh_token ?? '',
+      CLIENT_ID,
+      CLIENT_SECRET,
+      'refresh_token',
+    );
+    expect(revoked.status).toBe(200);
+
+    const afterRevoke = await refresh(origin, tokens.refresh_token ?? '');
+    expect(afterRevoke.status).toBe(400);
+    expect(await afterRevoke.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const sessionRows = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, issued.sessionId));
+    expect(sessionRows[0]?.revokedAt).toBeNull();
+    expect(await auditEvents(harness)).not.toContain('oidc.refresh_reuse_detected');
   });
 
   it('returns scoped userinfo claims and RFC 6750 errors', async () => {
@@ -330,6 +403,36 @@ describe.skipIf(!infraAvailable)('OIDC token, userinfo, revoke and logout', () =
       headers: { authorization: `Bearer ${tokens.access_token}`, ...PROXY_HEADERS },
     });
     expect(userinfo.status).toBe(401);
+  });
+
+  it('does not end an unrelated session when id_token_hint names another sid', async () => {
+    const hinted = await issueCode(harness, origin, { scope: 'openid profile' });
+    const hintedTokens = (await (await exchangeCode(origin, hinted)).json()) as TokenResponse;
+    const current = await issueCode(harness, origin, { scope: 'openid profile' });
+    await exchangeCode(origin, current);
+
+    const logout = await fetch(
+      `${origin}/oauth/logout?${new URLSearchParams({
+        id_token_hint: hintedTokens.id_token,
+        post_logout_redirect_uri: POST_LOGOUT_URI,
+        state: 'logout-state',
+      }).toString()}`,
+      { redirect: 'manual', headers: { cookie: current.cookie, ...PROXY_HEADERS } },
+    );
+    expect(logout.status).toBe(302);
+
+    const hintedSession = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, hinted.sessionId));
+    const currentSession = await harness.database.db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, current.sessionId));
+    expect(hintedSession[0]?.revokedAt).not.toBeNull();
+    expect(currentSession[0]?.revokedAt).toBeNull();
+    const setCookie = logout.headers.getSetCookie().join('\n');
+    expect(setCookie).not.toContain('__Host-authbase_sid=;');
   });
 
   it('requires confirmation when logout has no valid id_token_hint', async () => {

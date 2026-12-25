@@ -1,5 +1,5 @@
 import { hashOpaqueToken } from '@authbase/crypto';
-import { authorizationCodes, refreshTokens, type Database } from '@authbase/db';
+import { authorizationCodes, refreshTokens, sessions, type Database } from '@authbase/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Logger } from 'pino';
@@ -8,6 +8,8 @@ import { writeAuditLog, type AuditContext } from '../services/audit.js';
 import {
   findRefreshTokenByPlaintext,
   markGrantRevokeReason,
+  readConsumedCodeGrant,
+  revokeGrantArtifacts,
   revokeRefreshFamily,
   revokeSessionForReuse,
 } from './grant-revoke.js';
@@ -24,7 +26,10 @@ export async function detectAuthorizationCodeReuse(input: {
     if (typeof payload.consumed === 'number') {
       return {
         reused: true,
-        grantId: typeof payload.grantId === 'string' ? payload.grantId : undefined,
+        grantId:
+          typeof payload.grantId === 'string'
+            ? payload.grantId
+            : await readConsumedCodeGrant(input.redis, digest),
       };
     }
   }
@@ -33,10 +38,33 @@ export async function detectAuthorizationCodeReuse(input: {
     .from(authorizationCodes)
     .where(eq(authorizationCodes.codeHash, digest))
     .limit(1);
+  const reused = rows[0]?.consumedAt !== null && rows[0]?.consumedAt !== undefined;
   return {
-    reused: rows[0]?.consumedAt !== null && rows[0]?.consumedAt !== undefined,
-    grantId: undefined,
+    reused,
+    grantId: reused ? await readConsumedCodeGrant(input.redis, digest) : undefined,
   };
+}
+
+export async function applyAuthorizationCodeReuse(input: {
+  readonly db: Database;
+  readonly redis: Redis;
+  readonly code: string;
+  readonly grantId: string | undefined;
+}): Promise<void> {
+  if (input.grantId !== undefined) {
+    await revokeGrantArtifacts({
+      db: input.db,
+      redis: input.redis,
+      grantId: input.grantId,
+      reason: 'code_reuse_detected',
+    });
+    return;
+  }
+  await revokeIssuedTokensForConsumedCode({
+    db: input.db,
+    redis: input.redis,
+    code: input.code,
+  });
 }
 
 export async function detectRefreshReuse(input: {
@@ -47,7 +75,10 @@ export async function detectRefreshReuse(input: {
   if (row === undefined) {
     return undefined;
   }
-  if (row.rotatedAt !== null || row.revokedAt !== null) {
+  if (row.rotatedAt !== null) {
+    return row;
+  }
+  if (row.revokedReason === 'reuse_detected' || row.revokedReason === 'code_reuse_detected') {
     return row;
   }
   return undefined;
@@ -125,6 +156,66 @@ export async function markRefreshRotated(input: {
     familyId: previous.familyId,
     scopes: previous.scope.split(' ').filter((scope) => scope.length > 0),
   };
+}
+
+async function revokeIssuedTokensForConsumedCode(input: {
+  readonly db: Database;
+  readonly redis: Redis;
+  readonly code: string;
+}): Promise<void> {
+  const rows = await input.db
+    .select({
+      sessionId: authorizationCodes.sessionId,
+      userId: authorizationCodes.userId,
+      clientId: authorizationCodes.clientId,
+      consumedAt: authorizationCodes.consumedAt,
+    })
+    .from(authorizationCodes)
+    .where(eq(authorizationCodes.codeHash, hashOpaqueToken(input.code)))
+    .limit(1);
+  const row = rows[0];
+  if (row === undefined || row.consumedAt === null) {
+    return;
+  }
+  const issued = await input.db
+    .select({ familyId: refreshTokens.familyId })
+    .from(refreshTokens)
+    .where(
+      and(
+        eq(refreshTokens.sessionId, row.sessionId),
+        eq(refreshTokens.clientId, row.clientId),
+        eq(refreshTokens.userId, row.userId),
+      ),
+    );
+  const familyIds = [...new Set(issued.map((token) => token.familyId))];
+  for (const familyId of familyIds) {
+    await revokeRefreshFamily({
+      db: input.db,
+      familyId,
+      reason: 'code_reuse_detected',
+    });
+    const grantId = await findGrantIdForFamily(input.redis, familyId);
+    if (grantId !== undefined) {
+      await revokeGrantArtifacts({
+        db: input.db,
+        redis: input.redis,
+        grantId,
+        reason: 'code_reuse_detected',
+      });
+    }
+  }
+  const sessionRows = await input.db
+    .select()
+    .from(sessions)
+    .where(and(eq(sessions.id, row.sessionId), isNull(sessions.revokedAt)))
+    .limit(1);
+  if (sessionRows[0] !== undefined) {
+    await revokeSessionForReuse({
+      db: input.db,
+      redis: input.redis,
+      sessionId: row.sessionId,
+    });
+  }
 }
 
 async function findGrantIdForFamily(redis: Redis, familyId: string): Promise<string | undefined> {

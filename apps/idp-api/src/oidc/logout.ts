@@ -41,6 +41,7 @@ interface LogoutRequest {
 
 interface PendingLogout extends LogoutRequest {
   readonly sid: string | undefined;
+  readonly subject: string | undefined;
 }
 
 export async function handleLogout(c: Context<AppEnv>): Promise<Response> {
@@ -55,6 +56,7 @@ export async function handleLogout(c: Context<AppEnv>): Promise<Response> {
 
   let hintClientId: string | undefined;
   let hintSid: string | undefined;
+  let hintSubject: string | undefined;
   if (request.idTokenHint !== undefined) {
     const keys = await loadPublishedSigningKeys({
       db: c.get('db'),
@@ -72,6 +74,7 @@ export async function handleLogout(c: Context<AppEnv>): Promise<Response> {
     }
     hintClientId = verified.value.clientId;
     hintSid = verified.value.sid;
+    hintSubject = verified.value.subject;
     if (request.clientId !== undefined && request.clientId !== hintClientId) {
       return oauthError(c, 400, 'invalid_request');
     }
@@ -89,7 +92,7 @@ export async function handleLogout(c: Context<AppEnv>): Promise<Response> {
   }
 
   if (request.idTokenHint !== undefined && request.postLogoutRedirectUri !== undefined) {
-    await destroyCurrentSession(c, hintSid);
+    await destroyCurrentSession(c, { hintedSid: hintSid, hintedSubject: hintSubject });
     return redirectAfterLogout(c, request.postLogoutRedirectUri, request.state);
   }
 
@@ -97,6 +100,7 @@ export async function handleLogout(c: Context<AppEnv>): Promise<Response> {
   const pending: PendingLogout = {
     ...request,
     sid: hintSid ?? (await currentSessionId(c)),
+    subject: hintSubject,
   };
   await c
     .get('redis')
@@ -167,7 +171,7 @@ export async function handleLogoutConfirmPost(c: Context<AppEnv>): Promise<Respo
     return oauthError(c, 400, 'invalid_request');
   }
   await c.get('redis').del(`oidc:logout:${pendingId}`);
-  await destroyCurrentSession(c, pending.sid);
+  await destroyCurrentSession(c, { hintedSid: pending.sid, hintedSubject: pending.subject });
   if (pending.postLogoutRedirectUri !== undefined) {
     return redirectAfterLogout(c, pending.postLogoutRedirectUri, pending.state);
   }
@@ -176,16 +180,19 @@ export async function handleLogoutConfirmPost(c: Context<AppEnv>): Promise<Respo
 
 async function destroyCurrentSession(
   c: Context<AppEnv>,
-  hintedSid: string | undefined,
+  hint: { readonly hintedSid: string | undefined; readonly hintedSubject: string | undefined },
 ): Promise<void> {
   const token = readSessionToken(c);
   const loaded =
     token === undefined
       ? undefined
       : await loadSessionByToken({ db: c.get('db'), redis: c.get('redis'), token });
-  const session =
-    loaded?.session ??
-    (hintedSid === undefined ? undefined : await loadSessionById(c.get('db'), hintedSid));
+  const cookieSession = loaded?.session;
+  const session = await resolveLogoutSession(c, {
+    cookieSession,
+    hintedSid: hint.hintedSid,
+    hintedSubject: hint.hintedSubject,
+  });
   if (session !== undefined) {
     await revokeSession({
       db: c.get('db'),
@@ -216,15 +223,51 @@ async function destroyCurrentSession(
       c.get('logger'),
     );
   }
-  clearSessionCookie(c);
-  const sessionCookie = oidcCookieNames(c.get('env').cookieSecure).session;
-  c.header(
-    'Set-Cookie',
-    `${sessionCookie}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${
-      c.get('env').cookieSecure ? '; Secure' : ''
-    }`,
-    { append: true },
-  );
+  if (session !== undefined && cookieSession?.id === session.id) {
+    clearSessionCookie(c);
+    const sessionCookie = oidcCookieNames(c.get('env').cookieSecure).session;
+    c.header(
+      'Set-Cookie',
+      `${sessionCookie}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${
+        c.get('env').cookieSecure ? '; Secure' : ''
+      }`,
+      { append: true },
+    );
+  }
+}
+
+async function resolveLogoutSession(
+  c: Context<AppEnv>,
+  input: {
+    readonly cookieSession: typeof sessions.$inferSelect | undefined;
+    readonly hintedSid: string | undefined;
+    readonly hintedSubject: string | undefined;
+  },
+): Promise<typeof sessions.$inferSelect | undefined> {
+  if (input.hintedSid !== undefined) {
+    if (input.cookieSession !== undefined && input.cookieSession.id === input.hintedSid) {
+      if (input.hintedSubject !== undefined && input.cookieSession.userId !== input.hintedSubject) {
+        return undefined;
+      }
+      return input.cookieSession;
+    }
+    const hinted = await loadSessionById(c.get('db'), input.hintedSid);
+    if (hinted === undefined) {
+      return undefined;
+    }
+    if (input.hintedSubject !== undefined && hinted.userId !== input.hintedSubject) {
+      return undefined;
+    }
+    return hinted;
+  }
+  if (
+    input.cookieSession !== undefined &&
+    input.hintedSubject !== undefined &&
+    input.cookieSession.userId !== input.hintedSubject
+  ) {
+    return undefined;
+  }
+  return input.cookieSession;
 }
 
 async function issueLogoutCsrf(c: Context<AppEnv>): Promise<string> {

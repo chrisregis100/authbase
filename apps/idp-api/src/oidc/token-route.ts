@@ -1,13 +1,24 @@
 import { parseScopeParameter } from '@authbase/contracts';
+import { hashOpaqueToken } from '@authbase/crypto';
 import type { Context } from 'hono';
+import type { Redis } from 'ioredis';
 
 import type { AppEnv } from '../context.js';
 import { ApiRequestError } from '../http/api-error.js';
 import { writeAuditLog } from '../services/audit.js';
 import { consumeRateLimit, rateLimitHeaders } from '../services/rate-limit.js';
 import { clientIdFromTokenRequest, normalizeClientAuth } from './client-auth.js';
-import { detectAuthorizationCodeReuse, markRefreshRotated } from './token-security.js';
-import { markGrantRevokeReason } from './grant-revoke.js';
+import {
+  isGrantRevoked,
+  markGrantRevokeReason,
+  readConsumedCodeGrant,
+  revokeGrantArtifacts,
+} from './grant-revoke.js';
+import {
+  applyAuthorizationCodeReuse,
+  detectAuthorizationCodeReuse,
+  markRefreshRotated,
+} from './token-security.js';
 
 const TOKEN_LIMIT = { limit: 60, windowMs: 60_000 };
 
@@ -62,6 +73,52 @@ export async function noteCodeReuseIfNeeded(
   if (detected.grantId !== undefined) {
     await markGrantRevokeReason(c.get('redis'), detected.grantId, 'code_reuse_detected');
   }
+  await applyAuthorizationCodeReuse({
+    db: c.get('db'),
+    redis: c.get('redis'),
+    code: snapshot.code,
+    grantId: detected.grantId,
+  });
+}
+
+export function tokenEndpointLockId(snapshot: TokenRequestSnapshot): string | undefined {
+  if (snapshot.grantType === 'authorization_code' && snapshot.code !== undefined) {
+    return hashOpaqueToken(snapshot.code);
+  }
+  if (snapshot.grantType === 'refresh_token' && snapshot.refreshToken !== undefined) {
+    return hashOpaqueToken(snapshot.refreshToken);
+  }
+  return undefined;
+}
+
+export async function withTokenEndpointLock<T>(
+  redis: Redis,
+  lockId: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const key = `oidc:token-lock:${lockId}`;
+  const token = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const acquired = await redis.set(key, token, 'EX', 15, 'NX');
+    if (acquired === 'OK') {
+      try {
+        return await run();
+      } finally {
+        const current = await redis.get(key);
+        if (current === token) {
+          await redis.del(key);
+        }
+      }
+    }
+    await sleep(25);
+  }
+  throw new ApiRequestError('RATE_LIMITED');
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 export async function auditTokenOutcome(
@@ -89,6 +146,10 @@ export async function auditTokenOutcome(
       );
       return;
     }
+  }
+
+  if (response.statusCode === 200) {
+    await revokeIfGrantTombstoned(c, snapshot);
   }
 
   if (response.statusCode !== 200) {
@@ -141,6 +202,25 @@ export async function auditTokenOutcome(
       c.get('logger'),
     );
   }
+}
+
+async function revokeIfGrantTombstoned(
+  c: Context<AppEnv>,
+  snapshot: TokenRequestSnapshot,
+): Promise<void> {
+  if (snapshot.grantType !== 'authorization_code' || snapshot.code === undefined) {
+    return;
+  }
+  const grantId = await readConsumedCodeGrant(c.get('redis'), hashOpaqueToken(snapshot.code));
+  if (grantId === undefined || !(await isGrantRevoked(c.get('redis'), grantId))) {
+    return;
+  }
+  await revokeGrantArtifacts({
+    db: c.get('db'),
+    redis: c.get('redis'),
+    grantId,
+    reason: 'code_reuse_detected',
+  });
 }
 
 async function enforceTokenRateLimit(
