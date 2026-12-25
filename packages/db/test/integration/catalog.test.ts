@@ -43,6 +43,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
     checks: [
       'users_failed_login_attempts_check',
       'users_name_check',
+      'users_password_hash_check',
       'users_role_check',
       'users_status_check',
     ],
@@ -72,7 +73,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'UNIQUE (token_hash)',
       'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
     ],
-    checks: [],
+    checks: ['sessions_token_hash_check'],
   },
 
   verification_tokens: {
@@ -95,7 +96,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'UNIQUE (token_hash)',
       'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
     ],
-    checks: ['verification_tokens_type_check'],
+    checks: ['verification_tokens_token_hash_check', 'verification_tokens_type_check'],
   },
 
   oauth_clients: {
@@ -130,9 +131,11 @@ const SPECIFICATION: Record<string, TableSpec> = {
     ],
     checks: [
       'oauth_clients_allowed_scopes_check',
+      'oauth_clients_client_secret_hash_check',
       'oauth_clients_client_type_check',
       // Beyond the literal text of 5.2: see the note in src/schema/oauth-clients.ts.
       'oauth_clients_grant_types_check',
+      'oauth_clients_previous_client_secret_hash_check',
       'oauth_clients_redirect_uris_check',
       'oauth_clients_require_consent_check',
       'oauth_clients_require_pkce_check',
@@ -168,7 +171,11 @@ const SPECIFICATION: Record<string, TableSpec> = {
       'FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE',
       'FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE',
     ],
-    checks: ['authorization_codes_code_challenge_method_check'],
+    checks: [
+      'authorization_codes_code_challenge_check',
+      'authorization_codes_code_challenge_method_check',
+      'authorization_codes_code_hash_check',
+    ],
   },
 
   refresh_tokens: {
@@ -203,6 +210,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
     checks: [
       // Beyond the literal text of 5.2: see the note in src/schema/refresh-tokens.ts.
       'refresh_tokens_revoked_reason_check',
+      'refresh_tokens_token_hash_check',
     ],
   },
 
@@ -249,6 +257,7 @@ const SPECIFICATION: Record<string, TableSpec> = {
     keys: ['PRIMARY KEY (id)', 'UNIQUE (kid)'],
     checks: [
       'signing_keys_algorithm_check',
+      'signing_keys_private_key_encrypted_check',
       'signing_keys_public_jwk_check',
       'signing_keys_status_check',
     ],

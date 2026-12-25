@@ -8,6 +8,7 @@ import type { NewSigningKey } from '../../src/index.js';
 
 import {
   SEALED_EC_V1,
+  SEALED_EC_V12,
   EC_PUBLIC_JWK,
   SEALED_RSA_V1,
   RSA_PUBLIC_JWK,
@@ -15,14 +16,15 @@ import {
 import { insertSigningKey } from './support/fixtures.js';
 import { expectViolation, useDatabase } from './support/harness.js';
 
-// Sections 4.1 and 6 (A7) of the Phase 0 security review, findings D-1 and
-// X-3. A JWKS endpoint that serves `public_jwk` as stored publishes
+// Sections 4.1 and 6 (A7) of the Phase 0 security review, findings D-1, D-4
+// and X-3. A JWKS endpoint that serves `public_jwk` as stored publishes
 // whatever the column holds: the database refuses anything but a public JWK
 // that names the row it is stored in.
 
 const db = useDatabase();
 
 const PUBLIC_JWK = 'signing_keys_public_jwk_check';
+const ENVELOPE = 'signing_keys_private_key_encrypted_check';
 
 // Generated for each run and never stored: the tests below must fail to insert them.
 function privateEcJwk(kid: string) {
@@ -194,5 +196,106 @@ describe('signing_keys.public_jwk', () => {
       'check',
       PUBLIC_JWK,
     );
+  });
+});
+
+describe('signing_keys.private_key_encrypted', () => {
+  function ecKeyUnder(
+    privateKeyEncrypted: string,
+    encryptionKeyVersion: number | null,
+  ): Partial<NewSigningKey> {
+    return {
+      algorithm: 'ES256',
+      privateKeyEncrypted,
+      encryptionKeyVersion: encryptionKeyVersion as never,
+    };
+  }
+
+  const [version, iv, tag, ciphertext] = SEALED_EC_V1.split(':') as [
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  it('accepts the envelopes produced by encryptAtRest() with the version they were sealed under', async () => {
+    await expect(insertSigningKey(db, ecKeyUnder(SEALED_EC_V1, 1))).resolves.toMatchObject({
+      encryptionKeyVersion: 1,
+    });
+    await expect(insertSigningKey(db, ecKeyUnder(SEALED_EC_V12, 12))).resolves.toMatchObject({
+      privateKeyEncrypted: SEALED_EC_V12,
+      encryptionKeyVersion: 12,
+    });
+    await expect(
+      insertSigningKey(db, { privateKeyEncrypted: SEALED_RSA_V1 }),
+    ).resolves.toMatchObject({ encryptionKeyVersion: 1 });
+  });
+
+  it('refuses the private JWK in clear', async () => {
+    const serialized = JSON.stringify(privateEcJwk(EC_PUBLIC_JWK.kid));
+
+    await expectViolation(insertSigningKey(db, ecKeyUnder(serialized, 1)), 'check', ENVELOPE);
+  });
+
+  it.each([
+    ['sealed under version 1 and recorded as version 2', SEALED_EC_V1, 2],
+    ['sealed under version 12 and recorded as version 1', SEALED_EC_V12, 1],
+    ['sealed under version 12 and recorded as version 2', SEALED_EC_V12, 2],
+    ['sealed under version 1 and recorded as version 12', SEALED_EC_V1, 12],
+    // The format is all that refuses these: the version they carry is the recorded one.
+    ['of version 0 recorded as version 0', ['v0', iv, tag, ciphertext].join(':'), 0],
+    ['of version -1 recorded as version -1', ['v-1', iv, tag, ciphertext].join(':'), -1],
+  ])('refuses an envelope %s', async (_label, envelope, recorded) => {
+    await expectViolation(insertSigningKey(db, ecKeyUnder(envelope, recorded)), 'check', ENVELOPE);
+  });
+
+  it.each([
+    ['without version', [iv, tag, ciphertext].join(':')],
+    ['without ciphertext', [version, iv, tag].join(':')],
+    ['with an empty ciphertext', [version, iv, tag, ''].join(':')],
+    ['with a fifth segment', [version, iv, tag, ciphertext, ciphertext].join(':')],
+    ['after a segment that carries the recorded version', `${version}:${SEALED_EC_V1}`],
+    ['of version 0', ['v0', iv, tag, ciphertext].join(':')],
+    ['with a zero-padded version', ['v01', iv, tag, ciphertext].join(':')],
+    ['with an uppercase prefix', ['V1', iv, tag, ciphertext].join(':')],
+    ['with an IV of 15 characters', [version, iv.slice(1), tag, ciphertext].join(':')],
+    ['with an IV of 17 characters', [version, `${iv}A`, tag, ciphertext].join(':')],
+    ['with a tag of 21 characters', [version, iv, tag.slice(1), ciphertext].join(':')],
+    ['with a tag of 23 characters', [version, iv, `${tag}A`, ciphertext].join(':')],
+    ['with a padded ciphertext', `${SEALED_EC_V1}=`],
+    ['in standard base64', [version, iv, tag, `${ciphertext}+/`].join(':')],
+    ['followed by a line feed', `${SEALED_EC_V1}\n`],
+    ['after a line feed', `\n${SEALED_EC_V1}`],
+    ['that is empty', ''],
+  ])('refuses an envelope %s', async (_label, envelope) => {
+    await expectViolation(insertSigningKey(db, ecKeyUnder(envelope, 1)), 'check', ENVELOPE);
+  });
+
+  // `'v' || NULL` is NULL: without NOT NULL, the CHECK would accept any envelope.
+  it('refuses a NULL key version', async () => {
+    await expectViolation(insertSigningKey(db, ecKeyUnder(SEALED_EC_V1, null)), 'notNull');
+  });
+
+  it('refuses a master key rotation that updates the version without the envelope, or the reverse', async () => {
+    const key = await insertSigningKey(db, ecKeyUnder(SEALED_EC_V1, 1));
+    const stored = eq(signingKeys.id, key.id);
+
+    await expectViolation(
+      db.update(signingKeys).set({ encryptionKeyVersion: 12 }).where(stored),
+      'check',
+      ENVELOPE,
+    );
+    await expectViolation(
+      db.update(signingKeys).set({ privateKeyEncrypted: SEALED_EC_V12 }).where(stored),
+      'check',
+      ENVELOPE,
+    );
+    await expect(
+      db
+        .update(signingKeys)
+        .set({ privateKeyEncrypted: SEALED_EC_V12, encryptionKeyVersion: 12 })
+        .where(stored)
+        .returning({ version: signingKeys.encryptionKeyVersion }),
+    ).resolves.toEqual([{ version: 12 }]);
   });
 });

@@ -11,6 +11,7 @@ CREATE TABLE "users" (
 	"locked_until" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "users_password_hash_check" CHECK ("users"."password_hash" LIKE '$argon2id$v=19$%'),
 	CONSTRAINT "users_name_check" CHECK (char_length("users"."name") BETWEEN 1 AND 100),
 	CONSTRAINT "users_role_check" CHECK ("users"."role" IN ('user', 'admin')),
 	CONSTRAINT "users_status_check" CHECK ("users"."status" IN ('active', 'suspended', 'deleted')),
@@ -30,7 +31,8 @@ CREATE TABLE "sessions" (
 	"expires_at" timestamp with time zone NOT NULL,
 	"revoked_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "sessions_token_hash_unique" UNIQUE("token_hash")
+	CONSTRAINT "sessions_token_hash_unique" UNIQUE("token_hash"),
+	CONSTRAINT "sessions_token_hash_check" CHECK ("sessions"."token_hash" ~ '^[0-9a-f]{64}$')
 );
 --> statement-breakpoint
 CREATE TABLE "verification_tokens" (
@@ -43,7 +45,8 @@ CREATE TABLE "verification_tokens" (
 	"consumed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "verification_tokens_token_hash_unique" UNIQUE("token_hash"),
-	CONSTRAINT "verification_tokens_type_check" CHECK ("verification_tokens"."type" IN ('email_verification', 'password_reset', 'email_change'))
+	CONSTRAINT "verification_tokens_type_check" CHECK ("verification_tokens"."type" IN ('email_verification', 'password_reset', 'email_change')),
+	CONSTRAINT "verification_tokens_token_hash_check" CHECK ("verification_tokens"."token_hash" ~ '^[0-9a-f]{64}$')
 );
 --> statement-breakpoint
 CREATE TABLE "oauth_clients" (
@@ -71,6 +74,8 @@ CREATE TABLE "oauth_clients" (
 	CONSTRAINT "oauth_clients_client_id_unique" UNIQUE("client_id"),
 	CONSTRAINT "oauth_clients_client_type_check" CHECK ("oauth_clients"."client_type" IN ('confidential', 'public')),
 	CONSTRAINT "oauth_clients_secret_matches_type_check" CHECK (("oauth_clients"."client_type" = 'confidential' AND "oauth_clients"."client_secret_hash" IS NOT NULL) OR ("oauth_clients"."client_type" = 'public' AND "oauth_clients"."client_secret_hash" IS NULL)),
+	CONSTRAINT "oauth_clients_client_secret_hash_check" CHECK ("oauth_clients"."client_secret_hash" ~ '^[0-9a-f]{64}$'),
+	CONSTRAINT "oauth_clients_previous_client_secret_hash_check" CHECK ("oauth_clients"."previous_client_secret_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "oauth_clients_redirect_uris_check" CHECK (cardinality("oauth_clients"."redirect_uris") >= 1),
 	CONSTRAINT "oauth_clients_allowed_scopes_check" CHECK ("oauth_clients"."allowed_scopes" @> ARRAY['openid']),
 	CONSTRAINT "oauth_clients_grant_types_check" CHECK ("oauth_clients"."grant_types" <@ ARRAY['authorization_code', 'refresh_token']),
@@ -95,6 +100,8 @@ CREATE TABLE "authorization_codes" (
 	"consumed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "authorization_codes_code_hash_unique" UNIQUE("code_hash"),
+	CONSTRAINT "authorization_codes_code_hash_check" CHECK ("authorization_codes"."code_hash" ~ '^[0-9a-f]{64}$'),
+	CONSTRAINT "authorization_codes_code_challenge_check" CHECK ("authorization_codes"."code_challenge" ~ '^[A-Za-z0-9_-]{43}$'),
 	CONSTRAINT "authorization_codes_code_challenge_method_check" CHECK ("authorization_codes"."code_challenge_method" = 'S256')
 );
 --> statement-breakpoint
@@ -113,6 +120,7 @@ CREATE TABLE "refresh_tokens" (
 	"revoked_reason" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "refresh_tokens_token_hash_unique" UNIQUE("token_hash"),
+	CONSTRAINT "refresh_tokens_token_hash_check" CHECK ("refresh_tokens"."token_hash" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "refresh_tokens_revoked_reason_check" CHECK ("refresh_tokens"."revoked_reason" IN ('logout', 'reuse_detected', 'user_consent_revoked', 'password_reset', 'admin_revoked', 'client_revoked'))
 );
 --> statement-breakpoint
@@ -143,6 +151,7 @@ CREATE TABLE "signing_keys" (
 	CONSTRAINT "signing_keys_kid_unique" UNIQUE("kid"),
 	CONSTRAINT "signing_keys_algorithm_check" CHECK ("signing_keys"."algorithm" IN ('RS256', 'ES256')),
 	CONSTRAINT "signing_keys_public_jwk_check" CHECK (jsonb_typeof("signing_keys"."public_jwk") = 'object' AND "signing_keys"."public_jwk" - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND ("signing_keys"."public_jwk"->>'kid') IS NOT DISTINCT FROM "signing_keys"."kid" AND ("signing_keys"."public_jwk"->>'alg') IS NOT DISTINCT FROM "signing_keys"."algorithm"),
+	CONSTRAINT "signing_keys_private_key_encrypted_check" CHECK ("signing_keys"."private_key_encrypted" ~ '^v[1-9][0-9]*:[A-Za-z0-9_-]{16}:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]+$' AND split_part("signing_keys"."private_key_encrypted", ':', 1) = 'v' || "signing_keys"."encryption_key_version"),
 	CONSTRAINT "signing_keys_status_check" CHECK ("signing_keys"."status" IN ('next', 'active', 'verify_only', 'revoked'))
 );
 --> statement-breakpoint

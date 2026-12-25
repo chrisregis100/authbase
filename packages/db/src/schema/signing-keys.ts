@@ -92,6 +92,14 @@ export const signingKeys = pgTable(
       'signing_keys_public_jwk_check',
       sql`jsonb_typeof(${table.publicJwk}) = 'object' AND ${table.publicJwk} - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND (${table.publicJwk}->>'kid') IS NOT DISTINCT FROM ${table.kid} AND (${table.publicJwk}->>'alg') IS NOT DISTINCT FROM ${table.algorithm}`,
     ),
+    // `v<key version>:<iv>:<tag>:<ciphertext>` in unpadded base64url, with the
+    // 12-byte IV and 16-byte tag of AES-256-GCM. The version of the envelope
+    // must be the one in `encryption_key_version`, which a master key rotation
+    // relies on to find the rows to re-encrypt.
+    check(
+      'signing_keys_private_key_encrypted_check',
+      sql`${table.privateKeyEncrypted} ~ '^v[1-9][0-9]*:[A-Za-z0-9_-]{16}:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]+$' AND split_part(${table.privateKeyEncrypted}, ':', 1) = 'v' || ${table.encryptionKeyVersion}`,
+    ),
     check('signing_keys_status_check', isOneOf(table.status, SIGNING_KEY_STATUSES)),
   ],
 );

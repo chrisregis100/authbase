@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-import { primaryId, timestamptz } from './columns.js';
+import { isSha256Hex, primaryId, timestamptz } from './columns.js';
 import { oauthClients } from './oauth-clients.js';
 import { sessions } from './sessions.js';
 import { users } from './users.js';
@@ -39,6 +39,12 @@ export const authorizationCodes = pgTable(
   (table) => [
     unique('authorization_codes_code_hash_unique').on(table.codeHash),
     index('auth_codes_expires_idx').on(table.expiresAt),
+    check('authorization_codes_code_hash_check', isSha256Hex(table.codeHash)),
+    // Unpadded base64url of a SHA-256 digest: the only form an S256 challenge takes.
+    check(
+      'authorization_codes_code_challenge_check',
+      sql`${table.codeChallenge} ~ '^[A-Za-z0-9_-]{43}$'`,
+    ),
     check(
       'authorization_codes_code_challenge_method_check',
       sql`${table.codeChallengeMethod} = 'S256'`,

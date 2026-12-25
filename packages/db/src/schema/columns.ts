@@ -31,3 +31,13 @@ export function isOneOf(column: AnyPgColumn, values: readonly string[]): SQL {
 export function containsOnly(column: AnyPgColumn, values: readonly string[]): SQL {
   return sql`${column} <@ ARRAY[${quotedList(values)}]`;
 }
+
+/**
+ * Body of a `CHECK` constraint for a column that stores a SHA-256 or
+ * HMAC-SHA-256 digest in lowercase hexadecimal. It does not prove the value is
+ * a digest; it refuses the raw token or secret stored in its place, which is
+ * never 64 hexadecimal digits.
+ */
+export function isSha256Hex(column: AnyPgColumn): SQL {
+  return sql`${column} ~ '^[0-9a-f]{64}$'`;
+}

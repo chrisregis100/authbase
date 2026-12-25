@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-import { containsOnly, isOneOf, primaryId, timestamptz } from './columns.js';
+import { containsOnly, isOneOf, isSha256Hex, primaryId, timestamptz } from './columns.js';
 import { users } from './users.js';
 
 export const OAUTH_CLIENT_TYPES = ['confidential', 'public'] as const;
@@ -55,6 +55,11 @@ export const oauthClients = pgTable(
     check(
       'oauth_clients_secret_matches_type_check',
       sql`(${table.clientType} = 'confidential' AND ${table.clientSecretHash} IS NOT NULL) OR (${table.clientType} = 'public' AND ${table.clientSecretHash} IS NULL)`,
+    ),
+    check('oauth_clients_client_secret_hash_check', isSha256Hex(table.clientSecretHash)),
+    check(
+      'oauth_clients_previous_client_secret_hash_check',
+      isSha256Hex(table.previousClientSecretHash),
     ),
     check('oauth_clients_redirect_uris_check', sql`cardinality(${table.redirectUris}) >= 1`),
     // 5.2 writes `'openid' = ANY(allowed_scopes)`, which evaluates to NULL, and so

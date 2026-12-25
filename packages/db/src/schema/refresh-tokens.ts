@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { check, index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 
-import { isOneOf, primaryId, timestamptz } from './columns.js';
+import { isOneOf, isSha256Hex, primaryId, timestamptz } from './columns.js';
 import { oauthClients } from './oauth-clients.js';
 import { sessions } from './sessions.js';
 import { users } from './users.js';
@@ -50,6 +50,7 @@ export const refreshTokens = pgTable(
     index('refresh_tokens_session_idx')
       .on(table.sessionId)
       .where(sql`${table.revokedAt} IS NULL`),
+    check('refresh_tokens_token_hash_check', isSha256Hex(table.tokenHash)),
     // Not written as a CHECK in 5.2, which only lists the six values:
     // added under the 5.1 rule that every enumeration carries an explicit CHECK.
     check(

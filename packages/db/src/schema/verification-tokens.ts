@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { check, index, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-import { isOneOf, primaryId, timestamptz } from './columns.js';
+import { isOneOf, isSha256Hex, primaryId, timestamptz } from './columns.js';
 import { users } from './users.js';
 
 export const VERIFICATION_TOKEN_TYPES = [
@@ -33,6 +33,7 @@ export const verificationTokens = pgTable(
       .where(sql`${table.consumedAt} IS NULL`),
     index('verification_tokens_expires_idx').on(table.expiresAt),
     check('verification_tokens_type_check', isOneOf(table.type, VERIFICATION_TOKEN_TYPES)),
+    check('verification_tokens_token_hash_check', isSha256Hex(table.tokenHash)),
   ],
 );
 

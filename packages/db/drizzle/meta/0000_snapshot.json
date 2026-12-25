@@ -1,5 +1,5 @@
 {
-  "id": "e5a84496-0612-4779-b43c-42140a5cb431",
+  "id": "eaf731e4-d97f-4717-8871-2e8df90e783a",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -123,6 +123,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "users_password_hash_check": {
+          "name": "users_password_hash_check",
+          "value": "\"users\".\"password_hash\" LIKE '$argon2id$v=19$%'"
+        },
         "users_name_check": {
           "name": "users_name_check",
           "value": "char_length(\"users\".\"name\") BETWEEN 1 AND 100"
@@ -289,7 +293,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "sessions_token_hash_check": {
+          "name": "sessions_token_hash_check",
+          "value": "\"sessions\".\"token_hash\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.verification_tokens": {
@@ -415,6 +424,10 @@
         "verification_tokens_type_check": {
           "name": "verification_tokens_type_check",
           "value": "\"verification_tokens\".\"type\" IN ('email_verification', 'password_reset', 'email_change')"
+        },
+        "verification_tokens_token_hash_check": {
+          "name": "verification_tokens_token_hash_check",
+          "value": "\"verification_tokens\".\"token_hash\" ~ '^[0-9a-f]{64}$'"
         }
       },
       "isRLSEnabled": false
@@ -611,6 +624,14 @@
           "name": "oauth_clients_secret_matches_type_check",
           "value": "(\"oauth_clients\".\"client_type\" = 'confidential' AND \"oauth_clients\".\"client_secret_hash\" IS NOT NULL) OR (\"oauth_clients\".\"client_type\" = 'public' AND \"oauth_clients\".\"client_secret_hash\" IS NULL)"
         },
+        "oauth_clients_client_secret_hash_check": {
+          "name": "oauth_clients_client_secret_hash_check",
+          "value": "\"oauth_clients\".\"client_secret_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "oauth_clients_previous_client_secret_hash_check": {
+          "name": "oauth_clients_previous_client_secret_hash_check",
+          "value": "\"oauth_clients\".\"previous_client_secret_hash\" ~ '^[0-9a-f]{64}$'"
+        },
         "oauth_clients_redirect_uris_check": {
           "name": "oauth_clients_redirect_uris_check",
           "value": "cardinality(\"oauth_clients\".\"redirect_uris\") >= 1"
@@ -799,6 +820,14 @@
       },
       "policies": {},
       "checkConstraints": {
+        "authorization_codes_code_hash_check": {
+          "name": "authorization_codes_code_hash_check",
+          "value": "\"authorization_codes\".\"code_hash\" ~ '^[0-9a-f]{64}$'"
+        },
+        "authorization_codes_code_challenge_check": {
+          "name": "authorization_codes_code_challenge_check",
+          "value": "\"authorization_codes\".\"code_challenge\" ~ '^[A-Za-z0-9_-]{43}$'"
+        },
         "authorization_codes_code_challenge_method_check": {
           "name": "authorization_codes_code_challenge_method_check",
           "value": "\"authorization_codes\".\"code_challenge_method\" = 'S256'"
@@ -1011,6 +1040,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "refresh_tokens_token_hash_check": {
+          "name": "refresh_tokens_token_hash_check",
+          "value": "\"refresh_tokens\".\"token_hash\" ~ '^[0-9a-f]{64}$'"
+        },
         "refresh_tokens_revoked_reason_check": {
           "name": "refresh_tokens_revoked_reason_check",
           "value": "\"refresh_tokens\".\"revoked_reason\" IN ('logout', 'reuse_detected', 'user_consent_revoked', 'password_reset', 'admin_revoked', 'client_revoked')"
@@ -1261,6 +1294,10 @@
         "signing_keys_public_jwk_check": {
           "name": "signing_keys_public_jwk_check",
           "value": "jsonb_typeof(\"signing_keys\".\"public_jwk\") = 'object' AND \"signing_keys\".\"public_jwk\" - ARRAY['kty','kid','alg','use','n','e','crv','x','y'] = '{}'::jsonb AND (\"signing_keys\".\"public_jwk\"->>'kid') IS NOT DISTINCT FROM \"signing_keys\".\"kid\" AND (\"signing_keys\".\"public_jwk\"->>'alg') IS NOT DISTINCT FROM \"signing_keys\".\"algorithm\""
+        },
+        "signing_keys_private_key_encrypted_check": {
+          "name": "signing_keys_private_key_encrypted_check",
+          "value": "\"signing_keys\".\"private_key_encrypted\" ~ '^v[1-9][0-9]*:[A-Za-z0-9_-]{16}:[A-Za-z0-9_-]{22}:[A-Za-z0-9_-]+$' AND split_part(\"signing_keys\".\"private_key_encrypted\", ':', 1) = 'v' || \"signing_keys\".\"encryption_key_version\""
         },
         "signing_keys_status_check": {
           "name": "signing_keys_status_check",

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { index, inet, jsonb, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, index, inet, jsonb, pgTable, text, unique, uuid } from 'drizzle-orm/pg-core';
 
-import { primaryId, timestamptz } from './columns.js';
+import { isSha256Hex, primaryId, timestamptz } from './columns.js';
 import { users } from './users.js';
 
 // Specification 5.2, table 2.
@@ -32,6 +32,7 @@ export const sessions = pgTable(
       .on(table.userId, table.expiresAt)
       .where(sql`${table.revokedAt} IS NULL`),
     index('sessions_expires_idx').on(table.expiresAt),
+    check('sessions_token_hash_check', isSha256Hex(table.tokenHash)),
   ],
 );
 

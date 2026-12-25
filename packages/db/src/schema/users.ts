@@ -29,6 +29,7 @@ export const users = pgTable(
   (table) => [
     uniqueIndex('users_email_lower_uidx').on(sql`lower(${table.email})`),
     index('users_status_idx').on(table.status),
+    check('users_password_hash_check', sql`${table.passwordHash} LIKE '$argon2id$v=19$%'`),
     check('users_name_check', sql`char_length(${table.name}) BETWEEN 1 AND 100`),
     check('users_role_check', isOneOf(table.role, USER_ROLES)),
     check('users_status_check', isOneOf(table.status, USER_STATUSES)),
