@@ -120,14 +120,22 @@ Conséquences pour l'implémentation :
   code AuthBase, soumis au gate sécurité au même titre que `apps/idp-api/src/oidc/**`
   ([checklist](../security/security-review-checklist.md), point O17 ; modèle de menaces, S-12). Le
   document de découverte doit continuer d'annoncer `userinfo_endpoint`, que le moteur n'écrit plus
-  quand `features.userinfo` est désactivé : il s'ajoute par l'option `discovery`.
+  quand `features.userinfo` est désactivé : il s'ajoute par l'option `discovery`. La valeur exacte
+  de `aud` et la façon de la faire émettre par le moteur sont fixées par l'ADR-0004 (E6).
 - **E3.** La valeur du cookie de reprise est l'`uid` de l'interaction, comme celle du cookie
   d'interaction. Le moteur le pose sans `Domain` et avec `HttpOnly`, quelle que soit la
   configuration ; son nom vient de `cookies.names.resume` et `SameSite=Lax` de `cookies.short`.
   `Secure` n'est posé que si le moteur voit la requête en HTTPS : derrière le reverse proxy, cela
-  suppose `provider.proxy = true`, sans quoi le navigateur refuse un cookie préfixé.
+  suppose `provider.proxy = true`, sans quoi le navigateur refuse un cookie préfixé. Le moteur ne
+  compare pas ce cookie à l'`uid` du chemin : la reprise est gardée par le cookie d'interaction
+  (ADR-0004, E10).
 - **E4.** `INTERACTION_NOT_FOUND` est déjà déclaré sur chaque endpoint d'interaction de
-  `@authbase/contracts` ; aucun contrat ne change.
+  `@authbase/contracts` ; aucun contrat ne change. L'écran affiché est décrit par l'ADR-0004 (E7).
+
+Cinq points constatés ensuite, E6 à E10, sont traités dans
+l'[ADR-0004](./ADR-0004-precisions-protocole-oidc-revue-phase-0.md) : audience de l'`access_token`,
+écran d'une interaction interrompue, erreurs de `/oauth/authorize`, leur trace d'audit, garde de la
+reprise. Il ajoute les contraintes d'intégration I12 à I15.
 
 ### Sécurité et migration
 
@@ -138,4 +146,5 @@ Conséquences pour l'implémentation :
   l'adaptateur et les interactions, et de repasser la suite de conformité.
 - Les écarts E1 à E5 ont donné lieu à la version 1.1.0 de la spécification, selon le protocole de
   la section 10.2. Tout nouvel écart découvert pendant l'implémentation suit le même chemin : il
-  est ajouté à cet ADR avec une recommandation, puis tranché avant d'être codé.
+  est ajouté à cet ADR, ou à un ADR qui le prolonge, avec une recommandation, puis tranché avant
+  d'être codé.
