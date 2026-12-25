@@ -1,0 +1,256 @@
+import type { AuthBaseClient, CreateAuthorizationUrlOptions } from '../types.js';
+import { AuthBaseError } from '../errors.js';
+import { isSafeReturnTo } from '../uri.js';
+import {
+  assertSessionSecret,
+  chunkCookieValue,
+  clearCookieNames,
+  cookieBaseName,
+  decryptCookieValue,
+  encryptCookieValue,
+  expiredCookie,
+  parseCookieHeader,
+  readChunkedCookie,
+  serializeCookie,
+  sessionCookieOptions,
+  shouldUseSecureCookies,
+} from './cookies.js';
+import type { CookieRecord } from './cookies.js';
+import { parseSessionPayload, parseTransactionPayload, TRANSACTION_TTL_SEC } from './payloads.js';
+import type { SessionPayload } from './payloads.js';
+
+const DEFAULT_COOKIE_PREFIX = 'authbase_rp_';
+const DEFAULT_SESSION_TTL_SEC = 14 * 24 * 60 * 60;
+
+export interface AuthBaseNextHandlerOptions {
+  sessionSecret: string;
+  cookiePrefix?: string;
+  defaultReturnTo?: string;
+  sessionTtlSec?: number;
+  authorizationParams?: CreateAuthorizationUrlOptions;
+  onBackchannelLogout?: (event: {
+    sid?: string;
+    sub?: string;
+    jti: string;
+  }) => Promise<void> | void;
+}
+
+export interface AuthBaseNextHandlers {
+  login: (request: Request) => Promise<Response>;
+  callback: (request: Request) => Promise<Response>;
+  logout: (request: Request) => Promise<Response>;
+  session: (request: Request) => Promise<Response>;
+  backchannelLogout: (request: Request) => Promise<Response>;
+}
+
+function redirect(location: string, cookies: CookieRecord[]): Response {
+  const headers = new Headers({
+    Location: location,
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
+  for (const cookie of cookies) {
+    headers.append('Set-Cookie', serializeCookie(cookie));
+  }
+  return new Response(null, { status: 302, headers });
+}
+
+function json(status: number, body: unknown, cookies: CookieRecord[] = []): Response {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  });
+  for (const cookie of cookies) {
+    headers.append('Set-Cookie', serializeCookie(cookie));
+  }
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function writeEncryptedCookie(
+  name: string,
+  plaintext: string,
+  key: Buffer,
+  secure: boolean,
+  maxAge: number,
+): CookieRecord[] {
+  const envelope = encryptCookieValue(plaintext, key, name);
+  return chunkCookieValue(name, envelope).map((chunk) => ({
+    name: chunk.name,
+    value: chunk.value,
+    options: sessionCookieOptions(secure, maxAge),
+  }));
+}
+
+function clearNamedCookies(
+  name: string,
+  cookies: Map<string, string>,
+  secure: boolean,
+): CookieRecord[] {
+  return clearCookieNames(name, cookies).map((cookieName) => expiredCookie(cookieName, secure));
+}
+
+function resolveReturnTo(request: Request, fallback: string): string {
+  const url = new URL(request.url);
+  const candidate = url.searchParams.get('returnTo') ?? fallback;
+  return isSafeReturnTo(candidate) ? candidate : fallback;
+}
+
+export function createAuthBaseNextHandlers(
+  client: AuthBaseClient,
+  options: AuthBaseNextHandlerOptions,
+): AuthBaseNextHandlers {
+  const key = assertSessionSecret(options.sessionSecret);
+  const prefix = options.cookiePrefix ?? DEFAULT_COOKIE_PREFIX;
+  const defaultReturnTo = options.defaultReturnTo ?? '/';
+  if (!isSafeReturnTo(defaultReturnTo)) {
+    throw new AuthBaseError('INVALID_CONFIG', 'defaultReturnTo must be a relative path');
+  }
+  const sessionTtlSec = options.sessionTtlSec ?? DEFAULT_SESSION_TTL_SEC;
+
+  async function login(request: Request): Promise<Response> {
+    const secure = shouldUseSecureCookies(request.url);
+    const txName = cookieBaseName(prefix, 'tx', secure);
+    const authorization = await client.createAuthorizationUrl(options.authorizationParams);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({
+      state: authorization.state,
+      nonce: authorization.nonce,
+      codeVerifier: authorization.codeVerifier,
+      returnTo: resolveReturnTo(request, defaultReturnTo),
+      exp: nowSec + TRANSACTION_TTL_SEC,
+    });
+    return redirect(
+      authorization.url,
+      writeEncryptedCookie(txName, payload, key, secure, TRANSACTION_TTL_SEC),
+    );
+  }
+
+  async function callback(request: Request): Promise<Response> {
+    const secure = shouldUseSecureCookies(request.url);
+    const cookies = parseCookieHeader(request.headers.get('cookie'));
+    const txName = cookieBaseName(prefix, 'tx', secure);
+    const sessionName = cookieBaseName(prefix, 'session', secure);
+    const envelope = readChunkedCookie(cookies, txName);
+    const clearTx = clearNamedCookies(txName, cookies, secure);
+    if (envelope === undefined) {
+      return json(400, { error: 'invalid_transaction' }, clearTx);
+    }
+
+    let transaction;
+    try {
+      transaction = parseTransactionPayload(
+        decryptCookieValue(envelope, key, txName),
+        Math.floor(Date.now() / 1000),
+      );
+    } catch {
+      return json(400, { error: 'invalid_transaction' }, clearTx);
+    }
+
+    try {
+      const result = await client.handleCallback({
+        callbackUrl: request.url,
+        expectedState: transaction.state,
+        expectedNonce: transaction.nonce,
+        codeVerifier: transaction.codeVerifier,
+      });
+      const nowSec = Math.floor(Date.now() / 1000);
+      const session: SessionPayload = {
+        tokens: result.tokens,
+        user: result.user,
+        exp:
+          nowSec +
+          (result.tokens.refreshToken === undefined ? result.tokens.expiresIn : sessionTtlSec),
+      };
+      return redirect(transaction.returnTo, [
+        ...clearTx,
+        ...writeEncryptedCookie(
+          sessionName,
+          JSON.stringify(session),
+          key,
+          secure,
+          session.exp - nowSec,
+        ),
+      ]);
+    } catch {
+      return json(400, { error: 'callback_failed' }, clearTx);
+    }
+  }
+
+  async function logout(request: Request): Promise<Response> {
+    const secure = shouldUseSecureCookies(request.url);
+    const cookies = parseCookieHeader(request.headers.get('cookie'));
+    const sessionName = cookieBaseName(prefix, 'session', secure);
+    const envelope = readChunkedCookie(cookies, sessionName);
+    const clearSession = clearNamedCookies(sessionName, cookies, secure);
+    let idTokenHint: string | undefined;
+    if (envelope !== undefined) {
+      try {
+        const session = parseSessionPayload(
+          decryptCookieValue(envelope, key, sessionName),
+          Math.floor(Date.now() / 1000),
+        );
+        idTokenHint = session.tokens.idToken;
+        if (session.tokens.refreshToken !== undefined) {
+          await client.revokeToken(session.tokens.refreshToken, 'refresh_token');
+        }
+      } catch {
+        // Local logout still proceeds if the cookie cannot be read.
+      }
+    }
+    const logoutUrl = await client.createLogoutUrl(
+      idTokenHint === undefined ? {} : { idTokenHint },
+    );
+    return redirect(logoutUrl, clearSession);
+  }
+
+  function session(request: Request): Promise<Response> {
+    const secure = shouldUseSecureCookies(request.url);
+    const cookies = parseCookieHeader(request.headers.get('cookie'));
+    const sessionName = cookieBaseName(prefix, 'session', secure);
+    const envelope = readChunkedCookie(cookies, sessionName);
+    if (envelope === undefined) {
+      return Promise.resolve(json(401, { error: 'unauthenticated' }));
+    }
+    try {
+      const payload = parseSessionPayload(
+        decryptCookieValue(envelope, key, sessionName),
+        Math.floor(Date.now() / 1000),
+      );
+      return Promise.resolve(
+        json(200, { user: payload.user, expiresAt: payload.tokens.expiresAt }),
+      );
+    } catch {
+      return Promise.resolve(
+        json(401, { error: 'unauthenticated' }, clearNamedCookies(sessionName, cookies, secure)),
+      );
+    }
+  }
+
+  async function backchannelLogout(request: Request): Promise<Response> {
+    if (request.method !== 'POST') {
+      return json(405, { error: 'method_not_allowed' });
+    }
+    const contentType = request.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/x-www-form-urlencoded')) {
+      return json(400, { error: 'invalid_request' });
+    }
+    const body = new URLSearchParams(await request.text());
+    const logoutToken = body.get('logout_token');
+    if (logoutToken === null || logoutToken === '') {
+      return json(400, { error: 'invalid_request' });
+    }
+    try {
+      const verified = await client.verifyLogoutToken(logoutToken);
+      await options.onBackchannelLogout?.({
+        jti: verified.jti,
+        ...(verified.sid === undefined ? {} : { sid: verified.sid }),
+        ...(verified.sub === undefined ? {} : { sub: verified.sub }),
+      });
+      return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+    } catch {
+      return json(400, { error: 'invalid_request' });
+    }
+  }
+
+  return { login, callback, logout, session, backchannelLogout };
+}
