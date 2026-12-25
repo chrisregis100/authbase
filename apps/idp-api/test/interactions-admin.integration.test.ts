@@ -11,6 +11,8 @@ import {
 import { newId, oauthClients, signingKeys, users } from '@authbase/db';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { createLogger } from '../src/logging/logger.js';
+import { updateAdminClient } from '../src/services/admin-clients.js';
 import {
   TEST_ORIGIN,
   TEST_PASSWORD,
@@ -26,6 +28,7 @@ import {
 const infraAvailable = await probeAuthInfra();
 const REDIRECT_URI = 'http://localhost:3001/api/auth/callback';
 const CLIENT_ID = 'demo-app-1';
+const FIRST_PARTY_CLIENT_ID = 'first-party-app';
 const CLIENT_SECRET_FIXTURE = 'oidc-test-client-secret-value-01';
 
 describe.skipIf(!infraAvailable)('OIDC interactions and admin APIs', () => {
@@ -178,6 +181,147 @@ describe.skipIf(!infraAvailable)('OIDC interactions and admin APIs', () => {
     expect(harness.logs.join('\n')).not.toContain(TEST_PASSWORD);
   });
 
+  it('approves consent when the authorization request includes an unknown scope', async () => {
+    const user = await seedUser(harness, { email: 'scopes@example.com', verified: true });
+    const started = await startAuthorize(origin, { scope: 'openid profile unknown_scope' });
+    let cookies = cookieHeaderFrom(started.cookies);
+    const csrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(csrf.response, cookies);
+
+    const login = await postJson(
+      origin,
+      `/api/v1/interactions/${started.uid}/login`,
+      { token: csrf.token, cookie: cookies },
+      { email: user.email, password: TEST_PASSWORD },
+    );
+    expect(login.status).toBe(200);
+    cookies = cookieHeader(login, cookies);
+
+    const afterLogin = await resumeAuthorize(origin, started.uid, cookies);
+    expect(afterLogin.headers.get('location') ?? '').toMatch(/\/consent\?interaction=/);
+    cookies = cookieHeader(afterLogin, cookies);
+    const consentUid = new URL(afterLogin.headers.get('location') ?? '', origin).searchParams.get(
+      'interaction',
+    );
+    expect(consentUid).toBeTruthy();
+
+    const details = await fetch(`${origin}/api/v1/interactions/${consentUid ?? ''}`, {
+      headers: proxyHeaders({ cookie: cookies }),
+    });
+    expect(details.status).toBe(200);
+    const detailsBody = (await details.json()) as {
+      requestedScopes: Array<{ name: string }>;
+    };
+    expect(detailsBody.requestedScopes.map((scope) => scope.name)).toEqual(['openid', 'profile']);
+
+    const consentCsrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(consentCsrf.response, cookies);
+    const consent = await postJson(
+      origin,
+      `/api/v1/interactions/${consentUid ?? ''}/consent`,
+      { token: consentCsrf.token, cookie: cookies },
+      { approvedScopes: ['openid', 'profile'] },
+    );
+    expect(consent.status).toBe(200);
+    cookies = cookieHeader(consent, cookies);
+    const granted = await resumeAuthorize(origin, consentUid ?? '', cookies);
+    expect(new URL(granted.headers.get('location') ?? '').searchParams.get('code')).toBeTruthy();
+  });
+
+  it('skips consent for a first-party client and still honours prompt=consent', async () => {
+    const user = await seedUser(harness, { email: 'firstparty@example.com', verified: true });
+    const started = await startAuthorize(origin, { clientId: FIRST_PARTY_CLIENT_ID });
+    let cookies = cookieHeaderFrom(started.cookies);
+    const csrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(csrf.response, cookies);
+    const login = await postJson(
+      origin,
+      `/api/v1/interactions/${started.uid}/login`,
+      { token: csrf.token, cookie: cookies },
+      { email: user.email, password: TEST_PASSWORD },
+    );
+    expect(login.status).toBe(200);
+    cookies = cookieHeader(login, cookies);
+
+    const granted = await resumeAuthorize(origin, started.uid, cookies);
+    const grantedLocation = granted.headers.get('location') ?? '';
+    expect(grantedLocation).toContain(REDIRECT_URI);
+    expect(new URL(grantedLocation).searchParams.get('code')).toBeTruthy();
+    cookies = cookieHeader(granted, cookies);
+
+    const stored = await harness.database.pool.query<{ scopes: string[] }>(
+      'SELECT scopes FROM consents WHERE user_id = $1 AND revoked_at IS NULL',
+      [user.id],
+    );
+    expect(stored.rows[0]?.scopes).toEqual(expect.arrayContaining(['openid', 'profile']));
+    const implicit = await harness.database.pool.query<{ implicit: boolean }>(
+      `SELECT (metadata->>'implicit')::boolean AS implicit
+       FROM audit_logs
+       WHERE event_type = 'consent.granted' AND actor_user_id = $1`,
+      [user.id],
+    );
+    expect(implicit.rows.some((row) => row.implicit)).toBe(true);
+
+    const forced = await startAuthorize(origin, {
+      clientId: FIRST_PARTY_CLIENT_ID,
+      prompt: 'consent',
+      cookie: cookies,
+    });
+    expect(forced.location).toMatch(/\/consent\?interaction=/);
+  });
+
+  it('skips consent when requested scopes are already granted and prompts for extras', async () => {
+    const user = await seedUser(harness, { email: 'incremental@example.com', verified: true });
+    const started = await startAuthorize(origin);
+    let cookies = cookieHeaderFrom(started.cookies);
+    const csrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(csrf.response, cookies);
+    const login = await postJson(
+      origin,
+      `/api/v1/interactions/${started.uid}/login`,
+      { token: csrf.token, cookie: cookies },
+      { email: user.email, password: TEST_PASSWORD },
+    );
+    cookies = cookieHeader(login, cookies);
+    const afterLogin = await resumeAuthorize(origin, started.uid, cookies);
+    cookies = cookieHeader(afterLogin, cookies);
+    const consentUid = new URL(afterLogin.headers.get('location') ?? '', origin).searchParams.get(
+      'interaction',
+    );
+    const consentCsrf = await issueCsrf(origin, cookies);
+    cookies = cookieHeader(consentCsrf.response, cookies);
+    const consent = await postJson(
+      origin,
+      `/api/v1/interactions/${consentUid ?? ''}/consent`,
+      { token: consentCsrf.token, cookie: cookies },
+      { approvedScopes: ['openid', 'profile'] },
+    );
+    cookies = cookieHeader(consent, cookies);
+    const firstGrant = await resumeAuthorize(origin, consentUid ?? '', cookies);
+    cookies = cookieHeader(firstGrant, cookies);
+
+    const reused = await startAuthorize(origin, { cookie: cookies });
+    expect(reused.location).toContain(REDIRECT_URI);
+    expect(new URL(reused.location, origin).searchParams.get('code')).toBeTruthy();
+
+    const extra = await startAuthorize(origin, { cookie: cookies, scope: 'openid profile email' });
+    expect(extra.location).toMatch(/\/consent\?interaction=/);
+    cookies = cookieHeaderFrom(extra.cookies, cookies);
+    const extraDetails = await fetch(`${origin}/api/v1/interactions/${extra.uid}`, {
+      headers: proxyHeaders({ cookie: cookies }),
+    });
+    const extraBody = (await extraDetails.json()) as {
+      requestedScopes: Array<{ name: string; alreadyGranted: boolean }>;
+    };
+    expect(extraBody.requestedScopes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'openid', alreadyGranted: true }),
+        expect.objectContaining({ name: 'profile', alreadyGranted: true }),
+        expect.objectContaining({ name: 'email', alreadyGranted: false }),
+      ]),
+    );
+  });
+
   it('returns 401 then 403 for admin routes and hides client secrets after create', async () => {
     const unauthenticated = await fetch(`${origin}/api/v1/admin/clients`, {
       headers: proxyHeaders(),
@@ -268,6 +412,35 @@ describe.skipIf(!infraAvailable)('OIDC interactions and admin APIs', () => {
     );
     expect(disabled.status).toBe(200);
 
+    const staleId = newId();
+    await harness.database.db.insert(oauthClients).values({
+      id: staleId,
+      clientId: 'stale-loopback-client',
+      name: 'Stale Loopback',
+      clientType: 'public',
+      isFirstParty: false,
+      redirectUris: ['http://localhost:3999/callback'],
+      postLogoutRedirectUris: [],
+      allowedScopes: ['openid'],
+      grantTypes: ['authorization_code'],
+      requirePkce: true,
+      requireConsent: true,
+      status: 'active',
+    });
+    const disabledStale = await updateAdminClient(
+      {
+        db: harness.database.db,
+        redis: harness.redis,
+        env: { ...harness.env, nodeEnv: 'production' },
+        logger: createLogger({ level: 'error' }),
+      },
+      staleId,
+      { status: 'disabled' },
+      admin.id,
+      { ipAddress: '127.0.0.1', userAgent: 'vitest', requestId: 'req-stale-disable' },
+    );
+    expect(disabledStale.status).toBe('disabled');
+
     const csrfRejected = await fetch(`${origin}/api/v1/admin/clients`, {
       method: 'POST',
       headers: proxyHeaders({
@@ -328,17 +501,22 @@ async function seedUser(
   return { id, email: input.email };
 }
 
-async function startAuthorize(origin: string): Promise<{ uid: string; cookies: string[] }> {
-  const response = await fetch(`${origin}/oauth/authorize?${authorizeQuery().toString()}`, {
+async function startAuthorize(
+  origin: string,
+  options: {
+    readonly clientId?: string;
+    readonly scope?: string;
+    readonly prompt?: string;
+    readonly cookie?: string;
+  } = {},
+): Promise<{ uid: string; cookies: string[]; location: string }> {
+  const response = await fetch(`${origin}/oauth/authorize?${authorizeQuery(options).toString()}`, {
     redirect: 'manual',
-    headers: proxyHeaders(),
+    headers: proxyHeaders(options.cookie !== undefined ? { cookie: options.cookie } : {}),
   });
   const location = response.headers.get('location') ?? '';
-  const uid = new URL(location, origin).searchParams.get('interaction');
-  if (uid === null) {
-    throw new Error(`authorize did not create an interaction: ${location}`);
-  }
-  return { uid, cookies: response.headers.getSetCookie() };
+  const uid = new URL(location, origin).searchParams.get('interaction') ?? '';
+  return { uid, cookies: response.headers.getSetCookie(), location };
 }
 
 async function resumeAuthorize(origin: string, uid: string, cookie: string): Promise<Response> {
@@ -348,17 +526,24 @@ async function resumeAuthorize(origin: string, uid: string, cookie: string): Pro
   });
 }
 
-function authorizeQuery(): URLSearchParams {
+function authorizeQuery(
+  options: {
+    readonly clientId?: string;
+    readonly scope?: string;
+    readonly prompt?: string;
+  } = {},
+): URLSearchParams {
   const verifier = 'v'.repeat(43);
   return new URLSearchParams({
     response_type: 'code',
-    client_id: CLIENT_ID,
+    client_id: options.clientId ?? CLIENT_ID,
     redirect_uri: REDIRECT_URI,
-    scope: 'openid profile',
+    scope: options.scope ?? 'openid profile',
     code_challenge: computeS256CodeChallenge(verifier),
     code_challenge_method: 'S256',
     state: 'state-1',
     nonce: 'nonce-1',
+    ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
   });
 }
 
@@ -511,6 +696,24 @@ async function seedOidcFixtures(harness: AuthHarness): Promise<void> {
     grantTypes: ['authorization_code', 'refresh_token'],
     requirePkce: true,
     requireConsent: true,
+    status: 'active',
+  });
+  await harness.database.db.insert(oauthClients).values({
+    id: newId(),
+    clientId: FIRST_PARTY_CLIENT_ID,
+    clientSecretHash: hashClientSecret(
+      CLIENT_SECRET_FIXTURE,
+      Uint8Array.from(Buffer.from(TEST_PEPPER, 'hex')),
+    ),
+    name: 'First Party App',
+    clientType: 'confidential',
+    isFirstParty: true,
+    redirectUris: [REDIRECT_URI],
+    postLogoutRedirectUris: ['http://localhost:3001'],
+    allowedScopes: ['openid', 'profile', 'email', 'offline_access'],
+    grantTypes: ['authorization_code', 'refresh_token'],
+    requirePkce: true,
+    requireConsent: false,
     status: 'active',
   });
 }

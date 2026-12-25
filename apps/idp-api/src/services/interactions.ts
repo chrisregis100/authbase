@@ -1,5 +1,6 @@
 import {
   parseScopeParameter,
+  SCOPES,
   type GetInteractionResponse,
   type InteractionConsentRequest,
   type LoginRequest,
@@ -232,6 +233,8 @@ export async function loginInteraction(input: {
 
   await persistFirstPartyConsentIfNeeded({
     db: input.deps.db,
+    redis: input.deps.redis,
+    env: input.deps.env,
     logger: input.deps.logger,
     audit: input.audit,
     user,
@@ -316,26 +319,16 @@ export async function consentInteraction(input: {
     scopes: union,
   });
 
-  const runtime = await requireRuntime({
+  const grantId = await saveConsentGrant({
     env: input.deps.env,
     db: input.deps.db,
     redis: input.deps.redis,
     logger: input.deps.logger,
+    accountId: input.user.id,
+    clientId: input.loaded.client.clientId,
+    grantId: input.loaded.grantId,
+    scopes: union,
   });
-  prepareProviderRequest(input.http);
-
-  const existing =
-    input.loaded.grantId === undefined
-      ? undefined
-      : await runtime.provider.Grant.find(input.loaded.grantId);
-  const grant =
-    existing ??
-    new runtime.provider.Grant({
-      accountId: input.user.id,
-      clientId: input.loaded.client.clientId,
-    });
-  applyGrantedScopes(grant, input.deps.env.issuer, union.join(' '));
-  const grantId = await grant.save();
 
   await writeAuditLog(
     input.deps.db,
@@ -437,6 +430,8 @@ async function finishInteraction(input: {
 
 async function persistFirstPartyConsentIfNeeded(input: {
   readonly db: Database;
+  readonly redis: Redis;
+  readonly env: IdpEnv;
   readonly logger: Logger;
   readonly audit: AuditContext;
   readonly user: User;
@@ -460,6 +455,16 @@ async function persistFirstPartyConsentIfNeeded(input: {
     clientPk: input.client.id,
     scopes: union,
   });
+  await saveConsentGrant({
+    env: input.env,
+    db: input.db,
+    redis: input.redis,
+    logger: input.logger,
+    accountId: input.user.id,
+    clientId: input.client.clientId,
+    grantId: undefined,
+    scopes: union,
+  });
   await writeAuditLog(
     input.db,
     input.audit,
@@ -477,6 +482,29 @@ async function persistFirstPartyConsentIfNeeded(input: {
     },
     input.logger,
   );
+}
+
+async function saveConsentGrant(input: {
+  readonly env: IdpEnv;
+  readonly db: Database;
+  readonly redis: Redis;
+  readonly logger: Logger;
+  readonly accountId: string;
+  readonly clientId: string;
+  readonly grantId: string | undefined;
+  readonly scopes: readonly string[];
+}): Promise<string> {
+  const runtime = await requireRuntime(input);
+  const existing =
+    input.grantId === undefined ? undefined : await runtime.provider.Grant.find(input.grantId);
+  const grant =
+    existing ??
+    new runtime.provider.Grant({
+      accountId: input.accountId,
+      clientId: input.clientId,
+    });
+  applyGrantedScopes(grant, input.env.issuer, input.scopes.join(' '));
+  return grant.save();
 }
 
 async function upsertConsent(input: {
@@ -539,12 +567,15 @@ async function findUserById(db: Database, userId: string): Promise<User | undefi
 }
 
 function isScope(value: string): value is Scope {
-  return value in SCOPE_COPY;
+  return (SCOPES as readonly string[]).includes(value);
 }
 
 function requestedScopes(loaded: LoadedInteraction): string[] {
   const raw = stringParam(loaded.params.scope) ?? loaded.client.allowedScopes.join(' ');
-  return uniqueScopes(parseScopeParameter(raw));
+  const allowed = new Set(loaded.client.allowedScopes);
+  return uniqueScopes(parseScopeParameter(raw)).filter(
+    (scope) => isScope(scope) && allowed.has(scope),
+  );
 }
 
 function uniqueScopes(scopes: readonly string[]): string[] {

@@ -180,14 +180,18 @@ export async function updateAdminClient(
     });
   }
 
-  assertRedirectUris(deps.env, {
-    redirectUris: input.redirectUris ?? current.redirectUris,
-    postLogoutRedirectUris: input.postLogoutRedirectUris ?? current.postLogoutRedirectUris,
-    backchannelLogoutUri:
-      input.backchannelLogoutUri === undefined
-        ? current.backchannelLogoutUri
-        : input.backchannelLogoutUri,
-  });
+  if (
+    input.redirectUris !== undefined ||
+    input.postLogoutRedirectUris !== undefined ||
+    input.backchannelLogoutUri !== undefined
+  ) {
+    assertRedirectUris(deps.env, {
+      redirectUris: input.redirectUris ?? [],
+      postLogoutRedirectUris: input.postLogoutRedirectUris ?? [],
+      backchannelLogoutUri:
+        input.backchannelLogoutUri === undefined ? null : input.backchannelLogoutUri,
+    });
+  }
 
   const changedFields = (
     [
