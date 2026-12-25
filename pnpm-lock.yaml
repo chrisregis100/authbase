@@ -125,6 +125,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@authbase/crypto':
+        specifier: workspace:*
+        version: link:../crypto
       drizzle-orm:
         specifier: 'catalog:'
         version: 0.45.4(@types/pg@8.23.1)(pg@8.23.1)

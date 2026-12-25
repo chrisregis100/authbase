@@ -26,6 +26,7 @@ above when it is not set:
 
 ```sh
 pnpm db:migrate        # apply the pending migrations
+pnpm db:seed           # insert development accounts, keys and demo clients (refused in production)
 pnpm db:reset          # drop everything, then apply all migrations (refused in production)
 pnpm db:generate       # write a new migration after a change in packages/db/src/schema
 pnpm test:integration  # integration tests, in a throwaway database on the same server

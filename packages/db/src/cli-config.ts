@@ -4,7 +4,7 @@ import pg from 'pg';
 export const LOCAL_DEV_DATABASE_URL =
   'postgres://authbase:authbase_dev_password@localhost:5432/authbase';
 
-const COMMANDS = ['migrate', 'reset'] as const;
+const COMMANDS = ['migrate', 'reset', 'seed'] as const;
 export type CliCommand = (typeof COMMANDS)[number];
 
 // Exact spellings only. Every other way to designate this machine (LOCALHOST,
@@ -467,7 +467,7 @@ export function resolveCliConfig(
 ): CliConfigResult {
   const [command, ...flags] = args;
   if (!isCommand(command)) {
-    return refuse('Usage: node dist/cli.js <migrate|reset> [--allow-remote]');
+    return refuse('Usage: node dist/cli.js <migrate|reset|seed> [--allow-remote]');
   }
   const unknownFlag = flags.find((flag) => flag !== '--allow-remote');
   if (unknownFlag !== undefined) {
@@ -475,13 +475,16 @@ export function resolveCliConfig(
   }
 
   const isProduction = env.NODE_ENV === 'production';
-  const resetAllowed =
+  const destructiveAllowed =
     env.NODE_ENV === undefined || env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
   if (env.DATABASE_URL === undefined && isProduction) {
     return refuse('DATABASE_URL is required when NODE_ENV is production.');
   }
-  if (command === 'reset' && !resetAllowed) {
+  if (command === 'reset' && !destructiveAllowed) {
     return refuse('reset is disabled when NODE_ENV is production.');
+  }
+  if (command === 'seed' && !destructiveAllowed) {
+    return refuse('seed is disabled when NODE_ENV is production.');
   }
 
   const url = env.DATABASE_URL ?? LOCAL_DEV_DATABASE_URL;
