@@ -1,0 +1,3 @@
+{
+  "extends": "@authbase/config/tsconfig/node-library.json"
+}

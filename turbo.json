@@ -21,6 +21,18 @@
     },
     "test": {
       "dependsOn": ["^build"]
+    },
+    "test:integration": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
+    "migrate": {
+      "dependsOn": ["build"],
+      "cache": false
+    },
+    "reset": {
+      "dependsOn": ["build"],
+      "cache": false
     }
   }
 }
