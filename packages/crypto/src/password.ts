@@ -48,6 +48,9 @@ function resolveMemoryCost(options: PasswordHashOptions): number {
 // The form is fixed: stored hashes are hashes of the NFKC form, and with any other form, NFKD
 // included, passwords that hold an affected character would stop verifying.
 function normalizePassword(password: string): string {
+  if (typeof password !== 'string') {
+    throw new CryptoError('INVALID_ARGUMENT', 'Password must be a string');
+  }
   return password.normalize('NFKC');
 }
 
@@ -80,14 +83,18 @@ function readMemoryCost(passwordHash: string): number {
   return parameters.memoryCost;
 }
 
-/** Hashes a password with Argon2id (`SEC-03`) and returns the PHC string to store. */
+/**
+ * Hashes a password with Argon2id (`SEC-03`) and returns the PHC string to store. A password that
+ * is not a string throws `INVALID_ARGUMENT`; `HASHING_FAILED` is a failure of the computation.
+ */
 export async function hashPassword(
   password: string,
   options: PasswordHashOptions = {},
 ): Promise<string> {
   const memoryCost = resolveMemoryCost(options);
+  const normalized = normalizePassword(password);
   try {
-    return await hash(normalizePassword(password), {
+    return await hash(normalized, {
       algorithm: ARGON2ID,
       version: ARGON2_VERSION_19,
       memoryCost,
@@ -104,11 +111,16 @@ export async function hashPassword(
 /**
  * Returns whether `password` matches `passwordHash`. A wrong password yields `false`; a stored hash
  * that is malformed or outside the `SEC-03` parameters throws `INVALID_PASSWORD_HASH`.
+ *
+ * `INVALID_PASSWORD_HASH` speaks of the stored row only, so that it can raise an alert. The
+ * submitted password is checked first: one that is not a string throws `INVALID_ARGUMENT`,
+ * whatever the stored hash, and a malformed request cannot pass for an altered row.
  */
 export async function verifyPassword(password: string, passwordHash: string): Promise<boolean> {
+  const normalized = normalizePassword(password);
   readMemoryCost(passwordHash);
   try {
-    return await verify(passwordHash, normalizePassword(password));
+    return await verify(passwordHash, normalized);
   } catch {
     throw new CryptoError('INVALID_PASSWORD_HASH', 'Stored password hash could not be verified');
   }

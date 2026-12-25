@@ -10,7 +10,7 @@ import {
   verifyPassword,
 } from '../src/index.js';
 
-import { thrownBy } from './helpers.js';
+import { thrownBy, untyped } from './helpers.js';
 
 const FAST = { memoryCostKiB: ARGON2_MIN_MEMORY_COST_KIB };
 const PASSWORD = 'correct horse battery staple';
@@ -157,6 +157,64 @@ describe('verifyPassword', () => {
     if (passwordHash.length > 0) {
       expect((error as Error).message).not.toContain(passwordHash);
     }
+  });
+});
+
+describe('a password that is not a string', () => {
+  const notPasswords: [string, unknown][] = [
+    ['an array holding the password', [PASSWORD]],
+    ['an array of two strings', [PASSWORD, PASSWORD]],
+    ['a String object', Object(PASSWORD)],
+    ['an object whose toString returns the password', { toString: () => PASSWORD }],
+    ['the bytes of the password', Buffer.from(PASSWORD, 'utf8')],
+    ['a number', 12345678],
+    ['true', true],
+    ['an object', {}],
+    ['undefined', undefined],
+    ['null', null],
+  ];
+
+  async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+    return promise.then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+  }
+
+  it.each(notPasswords)('is an invalid argument of hashPassword: %s', async (_label, value) => {
+    const error = await rejectionOf(hashPassword(untyped(value), FAST));
+
+    expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
+    expect((error as Error).message).toBe('Password must be a string');
+  });
+
+  it.each(notPasswords)(
+    'is an invalid argument of verifyPassword, not an invalid stored hash: %s',
+    async (_label, value) => {
+      const error = await rejectionOf(verifyPassword(untyped(value), REFERENCE_HASH_19_MIB));
+
+      expect(error).toMatchObject({ name: 'CryptoError', code: 'INVALID_ARGUMENT' });
+      expect((error as Error).message).toBe('Password must be a string');
+    },
+  );
+
+  it('is reported before the stored hash is read, even an invalid one', async () => {
+    await expect(
+      rejectionOf(verifyPassword(untyped([PASSWORD]), 'not-a-hash')),
+    ).resolves.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      rejectionOf(verifyPassword(untyped(undefined), untyped(undefined))),
+    ).resolves.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('leaves INVALID_PASSWORD_HASH to the stored hash', async () => {
+    await expect(rejectionOf(verifyPassword(PASSWORD, untyped(undefined)))).resolves.toMatchObject({
+      code: 'INVALID_PASSWORD_HASH',
+    });
+    await expect(rejectionOf(verifyPassword(PASSWORD, untyped(null)))).resolves.toMatchObject({
+      code: 'INVALID_PASSWORD_HASH',
+    });
+    await expect(verifyPassword('', REFERENCE_HASH_19_MIB)).resolves.toBe(false);
   });
 });
 
