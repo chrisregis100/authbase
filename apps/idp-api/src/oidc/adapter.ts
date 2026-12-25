@@ -272,6 +272,14 @@ export class OidcAdapter implements Adapter {
   }
 
   async #findSessionByUid(uid: string): Promise<AdapterPayload | undefined> {
+    const storageId = await this.#deps.redis.get(this.#uidKey(uid));
+    const stored = storageId === null ? undefined : await this.#readPayload(storageId, undefined);
+    if (!isUuid(uid)) {
+      if (stored === undefined || typeof stored.accountId === 'string') {
+        return undefined;
+      }
+      return stored;
+    }
     const rows = await this.#deps.db
       .select({ session: sessions, user: users })
       .from(sessions)
@@ -281,27 +289,36 @@ export class OidcAdapter implements Adapter {
       )
       .limit(1);
     const row = rows[0];
-    if (row === undefined || row.user.status !== 'active') {
+    if (row !== undefined && row.user.status === 'active') {
+      const now = Math.floor(Date.now() / 1000);
+      const remaining = Math.max(
+        1,
+        Math.floor((row.session.expiresAt.getTime() - Date.now()) / 1000),
+      );
+      return {
+        ...stored,
+        kind: 'Session',
+        uid: row.session.id,
+        accountId: row.user.id,
+        loginTs: Math.floor(row.session.authTime.getTime() / 1000),
+        amr: row.session.amr,
+        acr: row.session.amr.includes('otp') ? 'urn:authbase:loa:2' : 'urn:authbase:loa:1',
+        iat: stored?.iat ?? now,
+        exp: stored?.exp ?? now + remaining,
+      };
+    }
+    const knownSession = await this.#deps.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, uid))
+      .limit(1);
+    if (knownSession[0] !== undefined) {
       return undefined;
     }
-    const storageId = await this.#deps.redis.get(this.#uidKey(uid));
-    const stored = storageId === null ? undefined : await this.#readPayload(storageId, undefined);
-    const now = Math.floor(Date.now() / 1000);
-    const remaining = Math.max(
-      1,
-      Math.floor((row.session.expiresAt.getTime() - Date.now()) / 1000),
-    );
-    return {
-      ...stored,
-      kind: 'Session',
-      uid: row.session.id,
-      accountId: row.user.id,
-      loginTs: Math.floor(row.session.authTime.getTime() / 1000),
-      amr: row.session.amr,
-      acr: row.session.amr.includes('otp') ? 'urn:authbase:loa:2' : 'urn:authbase:loa:1',
-      iat: stored?.iat ?? now,
-      exp: stored?.exp ?? now + remaining,
-    };
+    if (stored === undefined || typeof stored.accountId === 'string') {
+      return undefined;
+    }
+    return stored;
   }
 
   async #mirrorAuthorizationCode(
@@ -488,6 +505,10 @@ function stripSecrets(payload: AdapterPayload): AdapterPayload {
 
 function parsePayload(raw: string): AdapterPayload {
   return JSON.parse(raw) as AdapterPayload;
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
 function grantScopes(payload: AdapterPayload): string[] {

@@ -141,27 +141,32 @@ async function delegateToProvider(
   const incoming =
     rewrite === undefined ? bindings.incoming : rewriteProviderRequest(bindings.incoming, rewrite);
   const held = holdServerResponse(bindings.outgoing);
-  await invokeProvider(runtime.provider.callback(), incoming, bindings.outgoing, held.finished);
   try {
-    await stripUnknownSessionCookies({
-      outgoing: bindings.outgoing,
-      cookieSecure: c.get('env').cookieSecure,
-      db: c.get('db'),
-      redis: c.get('redis'),
+    await invokeProvider(runtime.provider.callback(), incoming, bindings.outgoing, held.finished);
+    try {
+      await stripUnknownSessionCookies({
+        outgoing: bindings.outgoing,
+        cookieSecure: c.get('env').cookieSecure,
+        db: c.get('db'),
+        redis: c.get('redis'),
+      });
+    } catch (caught) {
+      c.get('logger').warn({ err: caught }, 'session cookie strip failed');
+      dropSessionCookies(bindings.outgoing, c.get('env').cookieSecure);
+    }
+    applyOauthSecurityHeaders(bindings.outgoing, {
+      isProduction: c.get('env').nodeEnv === 'production',
+      requestProto: c.get('requestProto'),
     });
+    if (c.req.path.startsWith('/oauth/authorize')) {
+      await auditAuthorizeOutcome(c, bindings.outgoing);
+    }
+    await held.flush();
+    return RESPONSE_ALREADY_SENT;
   } catch (caught) {
-    c.get('logger').warn({ err: caught }, 'session cookie strip failed');
-    dropSessionCookies(bindings.outgoing, c.get('env').cookieSecure);
+    held.release();
+    throw caught;
   }
-  applyOauthSecurityHeaders(bindings.outgoing, {
-    isProduction: c.get('env').nodeEnv === 'production',
-    requestProto: c.get('requestProto'),
-  });
-  if (c.req.path.startsWith('/oauth/authorize')) {
-    await auditAuthorizeOutcome(c, bindings.outgoing);
-  }
-  await held.flush();
-  return RESPONSE_ALREADY_SENT;
 }
 
 async function enforceAuthorizeRateLimit(c: Context<AppEnv>): Promise<void> {

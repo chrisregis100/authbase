@@ -56,6 +56,17 @@ describe('A31 authorize guards', () => {
     expect(result).toMatchObject({ kind: 'redirect', error: 'invalid_scope' });
   });
 
+  it('rejects a missing scope parameter as invalid_scope', () => {
+    const params = authorizeParams();
+    params.delete('scope');
+    const result = evaluateAuthorizeGuards({
+      params,
+      client,
+      env,
+    });
+    expect(result).toMatchObject({ kind: 'redirect', error: 'invalid_scope' });
+  });
+
   it('rejects a duplicated scope parameter before the engine', () => {
     const params = authorizeParams();
     params.append('scope', 'profile');

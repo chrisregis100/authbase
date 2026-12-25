@@ -8,6 +8,7 @@ type WriteHeadArgs = Parameters<ServerResponse['writeHead']>;
 export interface HeldServerResponse {
   readonly finished: Promise<void>;
   flush(): Promise<void>;
+  release(): void;
 }
 
 /**
@@ -84,14 +85,26 @@ export function holdServerResponse(outgoing: ServerResponse): HeldServerResponse
     rejectFinished?.(error);
   });
 
+  const restore = (): void => {
+    if (!held) {
+      return;
+    }
+    held = false;
+    outgoing.writeHead = originalWriteHead;
+    outgoing.write = originalWrite;
+    outgoing.end = originalEnd;
+    outgoing.flushHeaders = originalFlushHeaders;
+  };
+
   return {
     finished,
+    release() {
+      restore();
+      chunks.length = 0;
+      writeHeadArgs = undefined;
+    },
     async flush() {
-      held = false;
-      outgoing.writeHead = originalWriteHead;
-      outgoing.write = originalWrite;
-      outgoing.end = originalEnd;
-      outgoing.flushHeaders = originalFlushHeaders;
+      restore();
       await new Promise<void>((resolve, reject) => {
         outgoing.once('finish', resolve);
         outgoing.once('error', reject);

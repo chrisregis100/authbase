@@ -126,7 +126,7 @@ export function evaluateAuthorizeGuards(input: {
   }
 
   const scopeValues = input.params.getAll('scope');
-  if (scopeValues.length !== 1) {
+  if (scopeValues.length > 1) {
     return {
       kind: 'redirect',
       error: 'invalid_request',

@@ -53,4 +53,40 @@ describe('held OAuth responses', () => {
       });
     }
   });
+
+  it('releases a held response so a later error write can finish', async () => {
+    const server = createServer((_req: IncomingMessage, res: ServerResponse) => {
+      const held = holdServerResponse(res);
+      res.statusCode = 303;
+      res.setHeader('location', '/login?interaction=uid-1');
+      res.end();
+      held.release();
+      res.statusCode = 500;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ error: 'INTERNAL_ERROR' }));
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const address = server.address();
+    if (address === null || typeof address === 'string') {
+      server.close();
+      throw new Error('expected TCP address');
+    }
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/oauth/token`);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: 'INTERNAL_ERROR' });
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => {
+          if (error !== undefined) {
+            reject(error);
+            return;
+          }
+          resolve();
+        });
+      });
+    }
+  });
 });

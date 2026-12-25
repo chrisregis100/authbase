@@ -108,6 +108,9 @@ describe.skipIf(!infraAvailable)('OIDC authorize engine', () => {
   it('rejects scope without openid and response_mode=fragment without creating an interaction', async () => {
     const noOpenid = await authorize(origin, authorizeQuery({ scope: 'profile' }));
     expect(locationError(noOpenid)).toBe('invalid_scope');
+    const missingScope = authorizeQuery();
+    missingScope.delete('scope');
+    expect(locationError(await authorize(origin, missingScope))).toBe('invalid_scope');
     expect(new URL(noOpenid.headers.get('location') ?? '').searchParams.get('iss')).toBe(
       harness.env.issuer,
     );
@@ -286,6 +289,21 @@ describe.skipIf(!infraAvailable)('OIDC authorize engine', () => {
       .set({ revokedAt: null, expiresAt: new Date(Date.now() - 1000) })
       .where(eq(sessions.id, sessionId));
     expect(await adapter.findByUid(sessionId)).toBeUndefined();
+  });
+
+  it('returns an anonymous provider session stored under its uid', async () => {
+    const adapter = new OidcAdapter('Session', {
+      db: harness.database.db,
+      redis: harness.redis,
+      clientSecretPepper: harness.env.clientSecretPepper,
+    });
+    const uid = 'nOidProviderSessionUid1';
+    await adapter.upsert(
+      'anonymous-session-cookie-token',
+      { kind: 'Session', uid, iat: 1, exp: 2 },
+      60,
+    );
+    expect(await adapter.findByUid(uid)).toMatchObject({ uid, kind: 'Session' });
   });
 
   it('does not let an untrusted peer forge forwarded issuer headers', async () => {
