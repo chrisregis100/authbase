@@ -1,7 +1,8 @@
 'use client';
 
-import { Button, FormField, Input } from '@authbase/ui';
+import { Button } from '@heroui/react';
 
+import { FormField } from '@/components/form-field';
 import { redirectUriError } from '@/lib/redirect-uri';
 
 interface UriListFieldProps {
@@ -39,12 +40,12 @@ export function UriListField({
   };
 
   return (
-    <fieldset className="flex flex-col gap-3">
-      <legend className="text-sm font-medium">
+    <fieldset className="flex flex-col gap-4">
+      <legend className="mb-1 text-sm font-medium">
         {label}
         {required ? <span className="sr-only"> (obligatoire)</span> : null}
       </legend>
-      {hint ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
+      {hint ? <p className="text-sm text-muted">{hint}</p> : null}
       {rows.map((value, index) => {
         const error = value.trim().length === 0 ? undefined : redirectUriError(value);
         const fieldId = `${id}-${String(index)}`;
@@ -53,24 +54,20 @@ export function UriListField({
             <FormField
               id={fieldId}
               label={`${label} ${String(index + 1)}`}
+              value={value}
+              autoComplete="off"
+              spellCheck={false}
               error={error}
               required={required}
-            >
-              <Input
-                id={fieldId}
-                value={value}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => {
-                  handleChange(index, event.target.value);
-                }}
-              />
-            </FormField>
+              onChange={(next) => {
+                handleChange(index, next);
+              }}
+            />
             <Button
               type="button"
               variant="outline"
               className="sm:mt-7"
-              onClick={() => {
+              onPress={() => {
                 handleRemove(index);
               }}
             >
@@ -79,7 +76,7 @@ export function UriListField({
           </div>
         );
       })}
-      <Button type="button" variant="outline" className="self-start" onClick={handleAdd}>
+      <Button type="button" variant="outline" className="self-start" onPress={handleAdd}>
         Ajouter une URI
       </Button>
     </fieldset>

@@ -1,12 +1,12 @@
 'use client';
 
 import { ResetPasswordRequestSchema, ResetPasswordResponseSchema } from '@authbase/contracts';
-import { Alert, AlertDescription, Button, ErrorBanner } from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Link } from '@heroui/react';
 import { useState, type SyntheticEvent } from 'react';
 
 import { AuthShell } from '@/components/auth-shell';
 import { PasswordField } from '@/components/password-field';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiPost } from '@/lib/api-client';
 import { apiErrorMessage, passwordPolicyMessage, requestIdOf } from '@/lib/form-errors';
 
@@ -63,7 +63,7 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
       <AuthShell title="Réinitialiser le mot de passe">
         <p className="text-sm">Le lien est invalide ou expiré.</p>
         <p className="mt-4 text-sm">
-          <Link className="underline underline-offset-4" href="/forgot-password">
+          <Link href="/forgot-password" className="text-accent underline">
             Demander un nouveau lien
           </Link>
         </p>
@@ -75,12 +75,10 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
     <AuthShell title="Réinitialiser le mot de passe">
       {done ? (
         <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <AlertDescription>
-              Votre mot de passe a été mis à jour. Vous pouvez vous connecter.
-            </AlertDescription>
-          </Alert>
-          <Link className="text-sm underline underline-offset-4" href="/login">
+          <StatusAlert status="success">
+            Votre mot de passe a été mis à jour. Vous pouvez vous connecter.
+          </StatusAlert>
+          <Link href="/login" className="text-accent underline">
             Se connecter
           </Link>
         </div>
@@ -99,7 +97,7 @@ export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
             value={password}
             onChange={setPassword}
           />
-          <Button type="submit" disabled={isSubmitting}>
+          <Button type="submit" fullWidth isDisabled={isSubmitting} isPending={isSubmitting}>
             {isSubmitting ? 'Enregistrement…' : 'Enregistrer'}
           </Button>
         </form>

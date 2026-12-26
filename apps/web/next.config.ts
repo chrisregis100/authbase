@@ -3,7 +3,7 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  transpilePackages: ['@authbase/ui', '@authbase/contracts'],
+  transpilePackages: ['@authbase/contracts', '@heroui/react', '@heroui/styles'],
   typedRoutes: false,
   headers() {
     return Promise.resolve([

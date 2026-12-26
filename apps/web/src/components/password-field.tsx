@@ -1,6 +1,6 @@
 'use client';
 
-import { Button, FormField, Input } from '@authbase/ui';
+import { Button, InputGroup, Label, TextField } from '@heroui/react';
 import { useState } from 'react';
 
 interface PasswordFieldProps {
@@ -31,30 +31,41 @@ export function PasswordField({
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      <FormField id={id} label={label} error={error} required={required}>
-        <Input
+    <TextField
+      className="w-full"
+      fullWidth
+      name={name}
+      type={isVisible ? 'text' : 'password'}
+      value={value}
+      isRequired={required}
+      isInvalid={error !== undefined}
+      onChange={onChange}
+    >
+      <Label htmlFor={id}>{label}</Label>
+      <InputGroup fullWidth>
+        <InputGroup.Input
           id={id}
-          name={name}
-          type={isVisible ? 'text' : 'password'}
           autoComplete={autoComplete}
-          value={value}
-          onChange={(event) => {
-            onChange(event.target.value);
-          }}
+          type={isVisible ? 'text' : 'password'}
         />
-      </FormField>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="self-start"
-        aria-pressed={isVisible}
-        aria-label={isVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-        onClick={handleToggle}
-      >
-        {isVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-      </Button>
-    </div>
+        <InputGroup.Suffix className="pe-0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={isVisible}
+            aria-label={isVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+            onPress={handleToggle}
+          >
+            {isVisible ? 'Masquer' : 'Afficher'}
+          </Button>
+        </InputGroup.Suffix>
+      </InputGroup>
+      {error ? (
+        <p id={`${id}-error`} role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      ) : null}
+    </TextField>
   );
 }

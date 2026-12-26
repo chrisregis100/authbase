@@ -9,24 +9,17 @@ import {
   LoginRequestSchema,
   LoginResponseSchema,
 } from '@authbase/contracts';
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Checkbox,
-  ErrorBanner,
-  FormField,
-  Input,
-  Label,
-  Spinner,
-} from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Link } from '@heroui/react';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 
 import { AuthShell } from '@/components/auth-shell';
+import { CheckboxField } from '@/components/checkbox-field';
 import { ClientBanner } from '@/components/client-banner';
+import { FormField } from '@/components/form-field';
 import { InterruptedLogin } from '@/components/interrupted-login';
+import { LoadingState } from '@/components/loading-state';
 import { PasswordField } from '@/components/password-field';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiGet, apiPost, refreshCsrfToken } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 import { initialLoginScreen, type LoginScreen } from '@/lib/login-screen';
@@ -219,7 +212,7 @@ export function LoginForm({ interactionUid, returnTo }: LoginFormProps) {
   if (screen === 'loading') {
     return (
       <AuthShell title="Connexion">
-        <Spinner label="Chargement de la demande" />
+        <LoadingState label="Chargement de la demande" />
       </AuthShell>
     );
   }
@@ -250,25 +243,21 @@ export function LoginForm({ interactionUid, returnTo }: LoginFormProps) {
       >
         {formError ? (
           formError === INVALID_CREDENTIALS_MESSAGE ? (
-            <Alert variant="destructive">
-              <AlertDescription>{formError}</AlertDescription>
-            </Alert>
+            <StatusAlert status="danger">{formError}</StatusAlert>
           ) : (
             <ErrorBanner requestId={requestId}>{formError}</ErrorBanner>
           )
         ) : null}
-        <FormField id="login-email" label="Email" required>
-          <Input
-            id="login-email"
-            name="email"
-            type="email"
-            autoComplete="username"
-            value={email}
-            onChange={(event) => {
-              setEmail(event.target.value);
-            }}
-          />
-        </FormField>
+        <FormField
+          id="login-email"
+          label="Email"
+          name="email"
+          type="email"
+          autoComplete="username"
+          value={email}
+          required
+          onChange={setEmail}
+        />
         <PasswordField
           id="login-password"
           label="Mot de passe"
@@ -277,36 +266,30 @@ export function LoginForm({ interactionUid, returnTo }: LoginFormProps) {
           value={password}
           onChange={setPassword}
         />
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="remember-me"
-            checked={rememberMe}
-            onCheckedChange={(value) => {
-              setRememberMe(value === true);
-            }}
-          />
-          <Label htmlFor="remember-me">Rester connecté</Label>
-        </div>
-        <Button type="submit" disabled={isSubmitting}>
+        <CheckboxField isSelected={rememberMe} onChange={setRememberMe}>
+          Rester connecté
+        </CheckboxField>
+        <Button type="submit" fullWidth isDisabled={isSubmitting} isPending={isSubmitting}>
           {isSubmitting ? 'Connexion…' : 'Se connecter'}
         </Button>
         {uid !== undefined ? (
           <Button
             type="button"
             variant="outline"
-            disabled={isSubmitting}
-            onClick={() => void handleAbort()}
+            fullWidth
+            isDisabled={isSubmitting}
+            onPress={() => void handleAbort()}
           >
             Annuler
           </Button>
         ) : null}
         <p className="text-sm">
-          <Link className="underline underline-offset-4" href={`/forgot-password${query}`}>
+          <Link href={`/forgot-password${query}`} className="text-accent underline">
             Mot de passe oublié
           </Link>
         </p>
         <p className="text-sm">
-          <Link className="underline underline-offset-4" href={`/register${query}`}>
+          <Link href={`/register${query}`} className="text-accent underline">
             Créer un compte
           </Link>
         </p>
@@ -340,14 +323,10 @@ function UnverifiedNotice({ email }: { email: string }) {
         Votre adresse email n’est pas encore vérifiée. Consultez votre boîte de réception, puis
         reconnectez-vous pour continuer.
       </p>
-      <Button type="button" onClick={() => void handleResend()} disabled={isSending}>
+      <Button type="button" onPress={() => void handleResend()} isDisabled={isSending}>
         Renvoyer l’email de vérification
       </Button>
-      {message ? (
-        <Alert>
-          <AlertDescription>{message}</AlertDescription>
-        </Alert>
-      ) : null}
+      {message ? <StatusAlert>{message}</StatusAlert> : null}
     </div>
   );
 }

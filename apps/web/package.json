@@ -17,9 +17,12 @@
   },
   "dependencies": {
     "@authbase/contracts": "workspace:*",
-    "@authbase/ui": "workspace:*",
+    "@heroui/react": "3.2.9",
+    "@heroui/styles": "3.2.9",
     "next": "^16.5.3",
     "react": "^19.3.1",
+    "react-aria": "^3.54.0",
+    "react-aria-components": "^1.23.0",
     "react-dom": "^19.3.1",
     "tsx": "^4.21.0",
     "zod": "^4.6.7"

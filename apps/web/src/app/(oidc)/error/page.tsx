@@ -13,7 +13,7 @@ export default async function ErrorPage({ searchParams }: ErrorPageProps) {
   return (
     <AuthShell title="Erreur d’autorisation">
       <p className="text-sm leading-relaxed">{oidcErrorMessage(raw)}</p>
-      {code ? <p className="mt-3 font-mono text-xs text-muted-foreground">{code}</p> : null}
+      {code ? <p className="mt-3 font-mono text-xs text-muted">{code}</p> : null}
     </AuthShell>
   );
 }

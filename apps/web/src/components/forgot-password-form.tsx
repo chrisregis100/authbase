@@ -5,11 +5,12 @@ import {
   ForgotPasswordResponseSchema,
   InteractionUidSchema,
 } from '@authbase/contracts';
-import { Alert, AlertDescription, Button, ErrorBanner, FormField, Input } from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Link } from '@heroui/react';
 import { useState, type SyntheticEvent } from 'react';
 
 import { AuthShell } from '@/components/auth-shell';
+import { FormField } from '@/components/form-field';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiPost } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 import { FORGOT_PASSWORD_ACCEPTED_MESSAGE } from '@/lib/messages';
@@ -62,10 +63,8 @@ export function ForgotPasswordForm({ interactionUid }: ForgotPasswordFormProps) 
     <AuthShell title="Mot de passe oublié">
       {accepted ? (
         <div className="flex flex-col gap-4">
-          <Alert>
-            <AlertDescription>{FORGOT_PASSWORD_ACCEPTED_MESSAGE}</AlertDescription>
-          </Alert>
-          <Link className="text-sm underline underline-offset-4" href={`/login${query}`}>
+          <StatusAlert>{FORGOT_PASSWORD_ACCEPTED_MESSAGE}</StatusAlert>
+          <Link href={`/login${query}`} className="text-accent underline">
             Retour à la connexion
           </Link>
         </div>
@@ -76,23 +75,21 @@ export function ForgotPasswordForm({ interactionUid }: ForgotPasswordFormProps) 
           noValidate
         >
           {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
-          <FormField id="forgot-email" label="Email" required>
-            <Input
-              id="forgot-email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-              }}
-            />
-          </FormField>
-          <Button type="submit" disabled={isSubmitting}>
+          <FormField
+            id="forgot-email"
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            required
+            onChange={setEmail}
+          />
+          <Button type="submit" fullWidth isDisabled={isSubmitting} isPending={isSubmitting}>
             {isSubmitting ? 'Envoi…' : 'Envoyer le lien'}
           </Button>
           <p className="text-sm">
-            <Link className="underline underline-offset-4" href={`/login${query}`}>
+            <Link href={`/login${query}`} className="text-accent underline">
               Retour à la connexion
             </Link>
           </p>

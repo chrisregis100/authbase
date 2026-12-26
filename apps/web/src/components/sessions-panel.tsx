@@ -5,18 +5,13 @@ import {
   RevokeSessionsResponseSchema,
   type AccountSession,
 } from '@authbase/contracts';
-import {
-  Badge,
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  ErrorBanner,
-  List,
-  ListItem,
-  Spinner,
-} from '@authbase/ui';
+import { Button, Card, Chip } from '@heroui/react';
 import { useEffect, useState } from 'react';
 
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { EmptyPanel } from '@/components/empty-panel';
+import { LoadingState } from '@/components/loading-state';
+import { ErrorBanner } from '@/components/status-alert';
 import { apiDelete, apiGet } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 
@@ -99,7 +94,7 @@ export function SessionsPanel() {
   };
 
   if (isLoading) {
-    return <Spinner label="Chargement des sessions" />;
+    return <LoadingState label="Chargement des sessions" />;
   }
 
   return (
@@ -109,8 +104,8 @@ export function SessionsPanel() {
         <Button
           type="button"
           variant="outline"
-          disabled={sessions.filter((session) => !session.isCurrent).length === 0}
-          onClick={() => {
+          isDisabled={sessions.filter((session) => !session.isCurrent).length === 0}
+          onPress={() => {
             setConfirmOthers(true);
           }}
         >
@@ -119,35 +114,43 @@ export function SessionsPanel() {
       </div>
       {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
       {sessions.length === 0 ? (
-        <EmptyState
+        <EmptyPanel
           title="Aucune session active"
           description="Reconnectez-vous pour ouvrir une session."
         />
       ) : (
-        <List>
+        <ul className="flex flex-col gap-3">
           {sessions.map((session) => (
-            <ListItem key={session.id}>
-              <div className="flex min-w-0 flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-medium">{session.deviceLabel}</p>
-                  {session.isCurrent ? <Badge>Session actuelle</Badge> : null}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {session.ipAddress ?? 'IP inconnue'} · {amrLabel(session.amr)} · dernière activité{' '}
-                  {formatDate(session.lastActiveAt)}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pendingId === session.id}
-                onClick={() => void handleRevoke(session)}
-              >
-                Déconnecter
-              </Button>
-            </ListItem>
+            <li key={session.id}>
+              <Card>
+                <Card.Content className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium">{session.deviceLabel}</p>
+                      {session.isCurrent ? (
+                        <Chip size="sm" variant="soft" color="accent">
+                          Session actuelle
+                        </Chip>
+                      ) : null}
+                    </div>
+                    <p className="text-sm text-muted">
+                      {session.ipAddress ?? 'IP inconnue'} · {amrLabel(session.amr)} · dernière
+                      activité {formatDate(session.lastActiveAt)}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    isDisabled={pendingId === session.id}
+                    onPress={() => void handleRevoke(session)}
+                  >
+                    Déconnecter
+                  </Button>
+                </Card.Content>
+              </Card>
+            </li>
           ))}
-        </List>
+        </ul>
       )}
       <ConfirmDialog
         open={confirmOthers}
@@ -155,7 +158,7 @@ export function SessionsPanel() {
         title="Déconnecter les autres appareils"
         description="Les autres sessions seront révoquées. Cette session restera active."
         confirmLabel="Déconnecter"
-        confirmVariant="destructive"
+        confirmVariant="danger"
         isConfirming={isRevokingOthers}
         onConfirm={() => void handleRevokeOthers()}
       />

@@ -5,18 +5,13 @@ import {
   UpdateProfileRequestSchema,
   UpdateProfileResponseSchema,
 } from '@authbase/contracts';
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  ErrorBanner,
-  FormField,
-  Input,
-  Spinner,
-} from '@authbase/ui';
+import { Button, Card } from '@heroui/react';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 
 import { useAccount } from '@/components/account-frame';
+import { FormField } from '@/components/form-field';
+import { LoadingState } from '@/components/loading-state';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiGet, apiPatch } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 
@@ -98,54 +93,46 @@ export function ProfileForm() {
   };
 
   if (isLoading) {
-    return <Spinner label="Chargement du profil" />;
+    return <LoadingState label="Chargement du profil" />;
   }
 
   return (
-    <form className="flex max-w-lg flex-col gap-4" onSubmit={(event) => void handleSubmit(event)}>
-      <h2 className="text-lg font-semibold">Profil</h2>
-      {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
-      {success ? (
-        <Alert variant="success">
-          <AlertDescription>{success}</AlertDescription>
-        </Alert>
-      ) : null}
-      <FormField id="profile-email" label="Email">
-        <Input id="profile-email" value={email} readOnly />
-      </FormField>
-      <FormField id="profile-name" label="Nom" required>
-        <Input
-          id="profile-name"
-          name="name"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-          }}
-        />
-      </FormField>
-      <FormField
-        id="profile-avatar"
-        label="URL de l’avatar"
-        hint="URL HTTPS uniquement. Laissez vide pour supprimer l’avatar."
-      >
-        <Input
-          id="profile-avatar"
-          name="avatarUrl"
-          type="url"
-          value={avatarUrl}
-          onChange={(event) => {
-            setAvatarUrl(event.target.value);
-          }}
-        />
-      </FormField>
-      <p className="text-sm text-muted-foreground">
-        Rôle : {role === 'admin' ? 'administrateur' : 'utilisateur'}
-      </p>
-      <p className="text-sm text-muted-foreground">Compte créé le {formatDate(createdAt)}</p>
-      <Button type="submit" disabled={isSubmitting}>
-        {isSubmitting ? 'Enregistrement…' : 'Enregistrer'}
-      </Button>
-    </form>
+    <Card className="w-full">
+      <Card.Header>
+        <h2 className="text-lg font-semibold">Profil</h2>
+      </Card.Header>
+      <Card.Content>
+        <form className="flex flex-col gap-4" onSubmit={(event) => void handleSubmit(event)}>
+          {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
+          {success ? <StatusAlert status="success">{success}</StatusAlert> : null}
+          <FormField id="profile-email" label="Email" value={email} readOnly />
+          <FormField
+            id="profile-name"
+            label="Nom"
+            name="name"
+            value={name}
+            required
+            onChange={setName}
+          />
+          <FormField
+            id="profile-avatar"
+            label="URL de l’avatar"
+            name="avatarUrl"
+            type="url"
+            hint="URL HTTPS uniquement. Laissez vide pour supprimer l’avatar."
+            value={avatarUrl}
+            onChange={setAvatarUrl}
+          />
+          <p className="text-sm text-muted">
+            Rôle : {role === 'admin' ? 'administrateur' : 'utilisateur'}
+          </p>
+          <p className="text-sm text-muted">Compte créé le {formatDate(createdAt)}</p>
+          <Button type="submit" isDisabled={isSubmitting} isPending={isSubmitting}>
+            {isSubmitting ? 'Enregistrement…' : 'Enregistrer'}
+          </Button>
+        </form>
+      </Card.Content>
+    </Card>
   );
 }
 

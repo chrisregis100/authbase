@@ -15,23 +15,17 @@ import {
   type OAuthClient,
   type Scope,
 } from '@authbase/contracts';
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  Checkbox,
-  ConfirmDialog,
-  ErrorBanner,
-  FormField,
-  Input,
-  Label,
-  Spinner,
-} from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Card } from '@heroui/react';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 
-import { NativeSelect } from '@/components/native-select';
+import { ButtonLink } from '@/components/button-link';
+import { CheckboxField } from '@/components/checkbox-field';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { FormField } from '@/components/form-field';
+import { LoadingState } from '@/components/loading-state';
+import { NativeField, NativeSelect } from '@/components/native-select';
 import { SecretOnceDialog } from '@/components/secret-once-dialog';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { UriListField } from '@/components/uri-list-field';
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
@@ -274,222 +268,213 @@ export function ClientEditor({ clientPk }: ClientEditorProps) {
   };
 
   if (isLoading) {
-    return <Spinner label="Chargement du client" />;
+    return <LoadingState label="Chargement du client" />;
   }
 
   return (
     <>
-      <form
-        className="flex max-w-2xl flex-col gap-4"
-        onSubmit={(event) => void handleSubmit(event)}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">
-            {isCreate ? 'Nouveau client' : 'Modifier le client'}
-          </h2>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/admin/clients">Retour à la liste</Link>
-          </Button>
-        </div>
-        {original ? (
-          <p className="font-mono text-sm text-muted-foreground">{original.clientId}</p>
-        ) : null}
-        {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
-        {success ? (
-          <Alert variant="success">
-            <AlertDescription>{success}</AlertDescription>
-          </Alert>
-        ) : null}
-        <FormField id="client-name" label="Nom" required>
-          <Input
-            id="client-name"
-            value={form.name}
-            onChange={(event) => {
-              update('name', event.target.value);
-            }}
-          />
-        </FormField>
-        <FormField id="client-description" label="Description">
-          <Input
-            id="client-description"
-            value={form.description}
-            onChange={(event) => {
-              update('description', event.target.value);
-            }}
-          />
-        </FormField>
-        <FormField id="client-logo" label="URL du logo" hint="HTTPS uniquement.">
-          <Input
-            id="client-logo"
-            value={form.logoUrl}
-            onChange={(event) => {
-              update('logoUrl', event.target.value);
-            }}
-          />
-        </FormField>
-        {isCreate ? (
-          <FormField id="client-type" label="Type">
-            <NativeSelect
-              id="client-type"
-              value={form.clientType}
-              onChange={(event) => {
-                update('clientType', event.target.value === 'public' ? 'public' : 'confidential');
+      <Card className="w-full">
+        <Card.Content>
+          <form className="flex flex-col gap-4" onSubmit={(event) => void handleSubmit(event)}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">
+                {isCreate ? 'Nouveau client' : 'Modifier le client'}
+              </h2>
+              <ButtonLink href="/admin/clients" variant="outline" size="sm">
+                Retour à la liste
+              </ButtonLink>
+            </div>
+            {original ? <p className="font-mono text-sm text-muted">{original.clientId}</p> : null}
+            {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
+            {success ? <StatusAlert status="success">{success}</StatusAlert> : null}
+            <FormField
+              id="client-name"
+              label="Nom"
+              value={form.name}
+              required
+              onChange={(value) => {
+                update('name', value);
+              }}
+            />
+            <FormField
+              id="client-description"
+              label="Description"
+              value={form.description}
+              onChange={(value) => {
+                update('description', value);
+              }}
+            />
+            <FormField
+              id="client-logo"
+              label="URL du logo"
+              hint="HTTPS uniquement."
+              value={form.logoUrl}
+              onChange={(value) => {
+                update('logoUrl', value);
+              }}
+            />
+            {isCreate ? (
+              <NativeField id="client-type" label="Type">
+                <NativeSelect
+                  id="client-type"
+                  value={form.clientType}
+                  onChange={(event) => {
+                    update(
+                      'clientType',
+                      event.target.value === 'public' ? 'public' : 'confidential',
+                    );
+                  }}
+                >
+                  <option value="confidential">Confidentiel</option>
+                  <option value="public">Public</option>
+                </NativeSelect>
+              </NativeField>
+            ) : (
+              <p className="text-sm text-muted">Type : {form.clientType}</p>
+            )}
+            <CheckboxField
+              isSelected={form.isFirstParty}
+              onChange={(isFirstParty) => {
+                setForm((current) => ({
+                  ...current,
+                  isFirstParty,
+                  requireConsent: isFirstParty ? current.requireConsent : true,
+                }));
               }}
             >
-              <option value="confidential">Confidentiel</option>
-              <option value="public">Public</option>
-            </NativeSelect>
-          </FormField>
-        ) : (
-          <p className="text-sm text-muted-foreground">Type : {form.clientType}</p>
-        )}
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={form.isFirstParty}
-            onCheckedChange={(value) => {
-              const isFirstParty = value === true;
-              setForm((current) => ({
-                ...current,
-                isFirstParty,
-                requireConsent: isFirstParty ? current.requireConsent : true,
-              }));
-            }}
-          />
-          Application first-party
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox
-            checked={form.requireConsent}
-            disabled={!form.isFirstParty}
-            onCheckedChange={(value) => {
-              update('requireConsent', value === true);
-            }}
-          />
-          Consentement obligatoire
-        </label>
-        <UriListField
-          id="redirect-uris"
-          label="URI de redirection"
-          required
-          hint="https:// obligatoire. http://localhost et http://127.0.0.1 seulement hors production. Aucun schéma privé ni joker."
-          values={form.redirectUris}
-          onChange={(values) => {
-            update('redirectUris', values);
-          }}
-        />
-        <UriListField
-          id="post-logout-uris"
-          label="URI de redirection après déconnexion"
-          values={form.postLogoutRedirectUris}
-          onChange={(values) => {
-            update('postLogoutRedirectUris', values);
-          }}
-        />
-        <FormField
-          id="backchannel-logout"
-          label="URI de déconnexion back-channel"
-          error={
-            form.backchannelLogoutUri.trim().length === 0
-              ? undefined
-              : redirectUriError(form.backchannelLogoutUri)
-          }
-        >
-          <Input
-            id="backchannel-logout"
-            value={form.backchannelLogoutUri}
-            onChange={(event) => {
-              update('backchannelLogoutUri', event.target.value);
-            }}
-          />
-        </FormField>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="text-sm font-medium">Scopes autorisés</legend>
-          {SCOPES.map((scope) => (
-            <label key={scope} className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={form.allowedScopes.includes(scope)}
-                disabled={scope === 'openid'}
-                onCheckedChange={(value) => {
-                  update(
-                    'allowedScopes',
-                    toggleValue(form.allowedScopes, scope, value === true, 'openid'),
-                  );
-                }}
-              />
-              {scope}
-            </label>
-          ))}
-        </fieldset>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="text-sm font-medium">Grant types</legend>
-          {GRANT_TYPES.map((grantType) => (
-            <label key={grantType} className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={form.grantTypes.includes(grantType)}
-                disabled={grantType === 'authorization_code'}
-                onCheckedChange={(value) => {
-                  update(
-                    'grantTypes',
-                    toggleValue(form.grantTypes, grantType, value === true, 'authorization_code'),
-                  );
-                }}
-              />
-              {grantType}
-            </label>
-          ))}
-        </fieldset>
-        {!isCreate ? (
-          <>
-            <FormField id="client-status-edit" label="Statut">
-              <NativeSelect
-                id="client-status-edit"
-                value={form.status}
-                onChange={(event) => {
-                  update('status', event.target.value === 'disabled' ? 'disabled' : 'active');
-                }}
-              >
-                <option value="active">Actif</option>
-                <option value="disabled">Désactivé</option>
-              </NativeSelect>
-            </FormField>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="revoke-tokens"
-                checked={form.revokeActiveTokens}
-                onCheckedChange={(value) => {
-                  update('revokeActiveTokens', value === true);
-                }}
-              />
-              <Label htmlFor="revoke-tokens">Révoquer les jetons actifs</Label>
+              Application first-party
+            </CheckboxField>
+            <CheckboxField
+              isSelected={form.requireConsent}
+              isDisabled={!form.isFirstParty}
+              onChange={(value) => {
+                update('requireConsent', value);
+              }}
+            >
+              Consentement obligatoire
+            </CheckboxField>
+            <UriListField
+              id="redirect-uris"
+              label="URI de redirection"
+              required
+              hint="https:// obligatoire. http://localhost et http://127.0.0.1 seulement hors production. Aucun schéma privé ni joker."
+              values={form.redirectUris}
+              onChange={(values) => {
+                update('redirectUris', values);
+              }}
+            />
+            <UriListField
+              id="post-logout-uris"
+              label="URI de redirection après déconnexion"
+              values={form.postLogoutRedirectUris}
+              onChange={(values) => {
+                update('postLogoutRedirectUris', values);
+              }}
+            />
+            <FormField
+              id="backchannel-logout"
+              label="URI de déconnexion back-channel"
+              value={form.backchannelLogoutUri}
+              error={
+                form.backchannelLogoutUri.trim().length === 0
+                  ? undefined
+                  : redirectUriError(form.backchannelLogoutUri)
+              }
+              onChange={(value) => {
+                update('backchannelLogoutUri', value);
+              }}
+            />
+            <fieldset className="flex flex-col gap-3">
+              <legend className="mb-1 text-sm font-medium">Scopes autorisés</legend>
+              {SCOPES.map((scope) => (
+                <CheckboxField
+                  key={scope}
+                  isSelected={form.allowedScopes.includes(scope)}
+                  isDisabled={scope === 'openid'}
+                  onChange={(value) => {
+                    update(
+                      'allowedScopes',
+                      toggleValue(form.allowedScopes, scope, value, 'openid'),
+                    );
+                  }}
+                >
+                  {scope}
+                </CheckboxField>
+              ))}
+            </fieldset>
+            <fieldset className="flex flex-col gap-3">
+              <legend className="mb-1 text-sm font-medium">Grant types</legend>
+              {GRANT_TYPES.map((grantType) => (
+                <CheckboxField
+                  key={grantType}
+                  isSelected={form.grantTypes.includes(grantType)}
+                  isDisabled={grantType === 'authorization_code'}
+                  onChange={(value) => {
+                    update(
+                      'grantTypes',
+                      toggleValue(form.grantTypes, grantType, value, 'authorization_code'),
+                    );
+                  }}
+                >
+                  {grantType}
+                </CheckboxField>
+              ))}
+            </fieldset>
+            {!isCreate ? (
+              <>
+                <NativeField id="client-status-edit" label="Statut">
+                  <NativeSelect
+                    id="client-status-edit"
+                    value={form.status}
+                    onChange={(event) => {
+                      update('status', event.target.value === 'disabled' ? 'disabled' : 'active');
+                    }}
+                  >
+                    <option value="active">Actif</option>
+                    <option value="disabled">Désactivé</option>
+                  </NativeSelect>
+                </NativeField>
+                <CheckboxField
+                  id="revoke-tokens"
+                  isSelected={form.revokeActiveTokens}
+                  onChange={(value) => {
+                    update('revokeActiveTokens', value);
+                  }}
+                >
+                  Révoquer les jetons actifs
+                </CheckboxField>
+              </>
+            ) : null}
+            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:flex-wrap">
+              <Button type="submit" isDisabled={isSubmitting} isPending={isSubmitting}>
+                {isSubmitting ? 'Enregistrement…' : isCreate ? 'Créer le client' : 'Enregistrer'}
+              </Button>
+              {!isCreate && original?.clientType === 'confidential' ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onPress={() => {
+                    setConfirmRotate(true);
+                  }}
+                >
+                  Faire tourner le secret
+                </Button>
+              ) : null}
+              {!isCreate ? (
+                <Button
+                  type="button"
+                  variant="danger"
+                  onPress={() => {
+                    setConfirmDelete(true);
+                  }}
+                >
+                  Supprimer le client
+                </Button>
+              ) : null}
             </div>
-          </>
-        ) : null}
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? 'Enregistrement…' : isCreate ? 'Créer le client' : 'Enregistrer'}
-        </Button>
-        {!isCreate && original?.clientType === 'confidential' ? (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              setConfirmRotate(true);
-            }}
-          >
-            Faire tourner le secret
-          </Button>
-        ) : null}
-        {!isCreate ? (
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => {
-              setConfirmDelete(true);
-            }}
-          >
-            Supprimer le client
-          </Button>
-        ) : null}
-      </form>
+          </form>
+        </Card.Content>
+      </Card>
       {secret ? (
         <SecretOnceDialog
           open
@@ -513,7 +498,7 @@ export function ClientEditor({ clientPk }: ClientEditorProps) {
         title="Supprimer le client"
         description="Les consentements et jetons de rafraîchissement liés seront révoqués."
         confirmLabel="Supprimer"
-        confirmVariant="destructive"
+        confirmVariant="danger"
         isConfirming={isDeleting}
         onConfirm={() => void handleDelete()}
       />

@@ -1,7 +1,7 @@
 'use client';
 
 import { GetSessionResponseSchema, type SessionUser } from '@authbase/contracts';
-import { Button, Spinner } from '@authbase/ui';
+import { Button } from '@heroui/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -14,6 +14,9 @@ import {
   type ReactNode,
 } from 'react';
 
+import { AuthShell } from '@/components/auth-shell';
+import { ButtonLink } from '@/components/button-link';
+import { LoadingState } from '@/components/loading-state';
 import { apiGet, apiPost, refreshCsrfToken } from '@/lib/api-client';
 import { loginHref } from '@/lib/safe-redirect';
 
@@ -83,39 +86,42 @@ export function AdminFrame({ children }: { children: ReactNode }) {
   if (isLoading || user === undefined || context === undefined) {
     return (
       <main className="flex min-h-screen items-center justify-center px-4">
-        <Spinner label="Chargement de l’administration" />
+        <LoadingState label="Chargement de l’administration" />
       </main>
     );
   }
 
   if (isForbidden) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-4 px-4">
-        <h1 className="text-lg font-semibold">Accès refusé</h1>
-        <p className="text-sm text-muted-foreground">
-          Cette console est réservée aux administrateurs AuthBase.
-        </p>
-        <Button asChild variant="outline">
-          <Link href="/account/profile">Retour au compte</Link>
-        </Button>
-      </main>
+      <AuthShell title="Accès refusé">
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-muted">
+            Cette console est réservée aux administrateurs AuthBase.
+          </p>
+          <ButtonLink href="/account/profile" variant="outline">
+            Retour au compte
+          </ButtonLink>
+        </div>
+      </AuthShell>
     );
   }
 
   return (
     <AdminContext.Provider value={context}>
       <div className="min-h-screen bg-background">
-        <header className="border-b border-border">
+        <header className="border-b border-border bg-surface/80 backdrop-blur">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
             <div>
-              <p className="text-sm font-medium tracking-wide text-muted-foreground">AuthBase</p>
+              <p className="text-xs font-semibold tracking-[0.22em] text-muted uppercase">
+                AuthBase
+              </p>
               <h1 className="text-lg font-semibold">Administration</h1>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button asChild variant="outline" size="sm">
-                <Link href="/account/profile">Compte</Link>
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => void handleLogout()}>
+              <ButtonLink href="/account/profile" variant="outline" size="sm">
+                Compte
+              </ButtonLink>
+              <Button type="button" variant="outline" size="sm" onPress={() => void handleLogout()}>
                 Déconnexion
               </Button>
             </div>
@@ -134,8 +140,8 @@ export function AdminFrame({ children }: { children: ReactNode }) {
                   href={link.href}
                   className={
                     isActive
-                      ? 'rounded-md bg-secondary px-3 py-2 text-sm font-medium'
-                      : 'rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-secondary'
+                      ? 'rounded-xl bg-accent/10 px-3 py-2 text-sm font-medium text-accent'
+                      : 'rounded-xl px-3 py-2 text-sm text-muted hover:bg-default'
                   }
                   aria-current={isActive ? 'page' : undefined}
                 >

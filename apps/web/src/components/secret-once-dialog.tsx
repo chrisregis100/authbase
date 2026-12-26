@@ -1,14 +1,6 @@
 'use client';
 
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@authbase/ui';
+import { Button, Modal } from '@heroui/react';
 import { useState } from 'react';
 
 interface SecretOnceDialogProps {
@@ -38,48 +30,48 @@ export function SecretOnceDialog({ open, clientId, clientSecret, onClose }: Secr
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        showCloseButton={false}
-        onEscapeKeyDown={(event) => {
-          event.preventDefault();
-        }}
-        onPointerDownOutside={(event) => {
-          event.preventDefault();
-        }}
-        onInteractOutside={(event) => {
-          event.preventDefault();
-        }}
+    <Modal>
+      <Modal.Backdrop
+        isOpen={open}
+        isDismissable={false}
+        isKeyboardDismissDisabled
+        onOpenChange={handleOpenChange}
       >
-        <DialogHeader>
-          <DialogTitle>Secret client</DialogTitle>
-          <DialogDescription>
-            Ce secret ne sera plus jamais affiché après fermeture. Copiez-le maintenant et
-            conservez-le dans un coffre.
-          </DialogDescription>
-        </DialogHeader>
-        <dl className="flex flex-col gap-3">
-          <div>
-            <dt className="text-sm text-muted-foreground">client_id</dt>
-            <dd className="break-all font-mono text-sm">{clientId}</dd>
-          </div>
-          <div>
-            <dt className="text-sm text-muted-foreground">client_secret</dt>
-            <dd className="break-all font-mono text-sm">{clientSecret}</dd>
-          </div>
-        </dl>
-        <p className="sr-only" aria-live="polite">
-          {copied ? 'Secret copié dans le presse-papiers.' : ''}
-        </p>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => void handleCopy()}>
-            {copied ? 'Copié' : 'Copier'}
-          </Button>
-          <Button type="button" onClick={onClose}>
-            J’ai copié le secret
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <Modal.Container>
+          <Modal.Dialog>
+            <Modal.Header>
+              <Modal.Heading>Secret client</Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              <p className="text-sm text-muted">
+                Ce secret ne sera plus jamais affiché après fermeture. Copiez-le maintenant et
+                conservez-le dans un coffre.
+              </p>
+              <dl className="mt-4 flex flex-col gap-3">
+                <div>
+                  <dt className="text-sm text-muted">client_id</dt>
+                  <dd className="break-all font-mono text-sm">{clientId}</dd>
+                </div>
+                <div>
+                  <dt className="text-sm text-muted">client_secret</dt>
+                  <dd className="break-all font-mono text-sm">{clientSecret}</dd>
+                </div>
+              </dl>
+              <p className="sr-only" aria-live="polite">
+                {copied ? 'Secret copié dans le presse-papiers.' : ''}
+              </p>
+            </Modal.Body>
+            <Modal.Footer>
+              <Button type="button" variant="outline" onPress={() => void handleCopy()}>
+                {copied ? 'Copié' : 'Copier'}
+              </Button>
+              <Button type="button" onPress={onClose}>
+                J’ai copié le secret
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
   );
 }
