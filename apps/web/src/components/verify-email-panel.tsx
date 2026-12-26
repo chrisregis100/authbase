@@ -5,19 +5,13 @@ import {
   VerifyEmailRequestSchema,
   VerifyEmailResponseSchema,
 } from '@authbase/contracts';
-import {
-  Alert,
-  AlertDescription,
-  Button,
-  ErrorBanner,
-  FormField,
-  Input,
-  Spinner,
-} from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Link } from '@heroui/react';
 import { useEffect, useState, type SyntheticEvent } from 'react';
 
 import { AuthShell } from '@/components/auth-shell';
+import { FormField } from '@/components/form-field';
+import { LoadingState } from '@/components/loading-state';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiPost } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 import { RESEND_VERIFICATION_ACCEPTED_MESSAGE } from '@/lib/messages';
@@ -96,13 +90,11 @@ export function VerifyEmailPanel({ token }: VerifyEmailPanelProps) {
 
   return (
     <AuthShell title="Vérification de l’email">
-      {status === 'verifying' ? <Spinner label="Vérification en cours" /> : null}
+      {status === 'verifying' ? <LoadingState label="Vérification en cours" /> : null}
       {status === 'verified' ? (
         <div className="flex flex-col gap-4">
-          <Alert variant="success">
-            <AlertDescription>Votre adresse email est vérifiée.</AlertDescription>
-          </Alert>
-          <Link className="text-sm underline underline-offset-4" href="/login">
+          <StatusAlert status="success">Votre adresse email est vérifiée.</StatusAlert>
+          <Link href="/login" className="text-accent underline">
             Se connecter
           </Link>
         </div>
@@ -117,9 +109,7 @@ export function VerifyEmailPanel({ token }: VerifyEmailPanelProps) {
             <p className="text-sm">Saisissez votre email pour renvoyer le lien de vérification.</p>
           )}
           {resent ? (
-            <Alert>
-              <AlertDescription>{RESEND_VERIFICATION_ACCEPTED_MESSAGE}</AlertDescription>
-            </Alert>
+            <StatusAlert>{RESEND_VERIFICATION_ACCEPTED_MESSAGE}</StatusAlert>
           ) : (
             <form
               className="flex flex-col gap-4"
@@ -127,19 +117,16 @@ export function VerifyEmailPanel({ token }: VerifyEmailPanelProps) {
               noValidate
             >
               {formError && status !== 'invalid' ? <ErrorBanner>{formError}</ErrorBanner> : null}
-              <FormField id="verify-email" label="Email">
-                <Input
-                  id="verify-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                  }}
-                />
-              </FormField>
-              <Button type="submit" disabled={isSubmitting}>
+              <FormField
+                id="verify-email"
+                label="Email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={setEmail}
+              />
+              <Button type="submit" fullWidth isDisabled={isSubmitting} isPending={isSubmitting}>
                 Renvoyer l’email
               </Button>
             </form>

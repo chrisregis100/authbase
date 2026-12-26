@@ -27,7 +27,7 @@ test('admin console creates a confidential client, shows the secret once, edits 
   await expect(page.getByText('Client mis à jour.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Faire tourner le secret' }).click();
-  await page.getByRole('button', { name: 'Faire tourner' }).click();
+  await page.getByRole('button', { name: 'Faire tourner', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Secret client' })).toBeVisible();
   const rotated = (await page.locator('dd').nth(1).innerText()).trim();
   expect(rotated.startsWith('ab_sec_')).toBe(true);

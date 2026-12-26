@@ -5,12 +5,13 @@ import {
   RegisterRequestSchema,
   RegisterResponseSchema,
 } from '@authbase/contracts';
-import { Alert, AlertDescription, Button, ErrorBanner, FormField, Input } from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Link } from '@heroui/react';
 import { useState, type SyntheticEvent } from 'react';
 
 import { AuthShell } from '@/components/auth-shell';
+import { FormField } from '@/components/form-field';
 import { PasswordField } from '@/components/password-field';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiPost } from '@/lib/api-client';
 import { apiErrorMessage, passwordPolicyMessage, requestIdOf } from '@/lib/form-errors';
 import { REGISTER_ACCEPTED_MESSAGE } from '@/lib/messages';
@@ -70,10 +71,8 @@ export function RegisterForm({ interactionUid }: RegisterFormProps) {
     <AuthShell title="Créer un compte" description="Inscription AuthBase.">
       {accepted ? (
         <div className="flex flex-col gap-4">
-          <Alert>
-            <AlertDescription>{REGISTER_ACCEPTED_MESSAGE}</AlertDescription>
-          </Alert>
-          <Link className="text-sm underline underline-offset-4" href={`/login${query}`}>
+          <StatusAlert>{REGISTER_ACCEPTED_MESSAGE}</StatusAlert>
+          <Link href={`/login${query}`} className="text-accent underline">
             Retour à la connexion
           </Link>
         </div>
@@ -84,29 +83,25 @@ export function RegisterForm({ interactionUid }: RegisterFormProps) {
           noValidate
         >
           {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
-          <FormField id="register-name" label="Nom" required>
-            <Input
-              id="register-name"
-              name="name"
-              autoComplete="name"
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value);
-              }}
-            />
-          </FormField>
-          <FormField id="register-email" label="Email" required>
-            <Input
-              id="register-email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => {
-                setEmail(event.target.value);
-              }}
-            />
-          </FormField>
+          <FormField
+            id="register-name"
+            label="Nom"
+            name="name"
+            autoComplete="name"
+            value={name}
+            required
+            onChange={setName}
+          />
+          <FormField
+            id="register-email"
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            required
+            onChange={setEmail}
+          />
           <PasswordField
             id="register-password"
             label="Mot de passe"
@@ -115,11 +110,11 @@ export function RegisterForm({ interactionUid }: RegisterFormProps) {
             value={password}
             onChange={setPassword}
           />
-          <Button type="submit" disabled={isSubmitting}>
+          <Button type="submit" fullWidth isDisabled={isSubmitting} isPending={isSubmitting}>
             {isSubmitting ? 'Création…' : 'Créer le compte'}
           </Button>
           <p className="text-sm">
-            <Link className="underline underline-offset-4" href={`/login${query}`}>
+            <Link href={`/login${query}`} className="text-accent underline">
               Déjà un compte ? Se connecter
             </Link>
           </p>

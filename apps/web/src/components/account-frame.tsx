@@ -1,7 +1,7 @@
 'use client';
 
 import { GetSessionResponseSchema, type SessionUser } from '@authbase/contracts';
-import { Alert, AlertDescription, Button, Spinner } from '@authbase/ui';
+import { Button } from '@heroui/react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -14,6 +14,9 @@ import {
   type ReactNode,
 } from 'react';
 
+import { ButtonLink } from '@/components/button-link';
+import { LoadingState } from '@/components/loading-state';
+import { StatusAlert } from '@/components/status-alert';
 import { apiGet, apiPost, refreshCsrfToken } from '@/lib/api-client';
 import { loginHref } from '@/lib/safe-redirect';
 import { RESEND_VERIFICATION_ACCEPTED_MESSAGE } from '@/lib/messages';
@@ -99,7 +102,7 @@ export function AccountFrame({ children }: { children: ReactNode }) {
   if (isLoading || user === undefined || context === undefined) {
     return (
       <main className="flex min-h-screen items-center justify-center px-4">
-        <Spinner label="Chargement du compte" />
+        <LoadingState label="Chargement du compte" />
       </main>
     );
   }
@@ -107,19 +110,21 @@ export function AccountFrame({ children }: { children: ReactNode }) {
   return (
     <AccountContext.Provider value={context}>
       <div className="min-h-screen bg-background">
-        <header className="border-b border-border">
+        <header className="border-b border-border bg-surface/80 backdrop-blur">
           <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-4">
             <div>
-              <p className="text-sm font-medium tracking-wide text-muted-foreground">AuthBase</p>
+              <p className="text-xs font-semibold tracking-[0.22em] text-muted uppercase">
+                AuthBase
+              </p>
               <h1 className="text-lg font-semibold">Compte</h1>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {user.role === 'admin' ? (
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/admin/clients">Administration</Link>
-                </Button>
+                <ButtonLink href="/admin/clients" variant="outline" size="sm">
+                  Administration
+                </ButtonLink>
               ) : null}
-              <Button type="button" variant="outline" size="sm" onClick={() => void handleLogout()}>
+              <Button type="button" variant="outline" size="sm" onPress={() => void handleLogout()}>
                 Déconnexion
               </Button>
             </div>
@@ -135,8 +140,8 @@ export function AccountFrame({ children }: { children: ReactNode }) {
                   href={link.href}
                   className={
                     isActive
-                      ? 'rounded-md bg-secondary px-3 py-2 text-sm font-medium'
-                      : 'rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-secondary'
+                      ? 'rounded-xl bg-accent/10 px-3 py-2 text-sm font-medium text-accent'
+                      : 'rounded-xl px-3 py-2 text-sm text-muted hover:bg-default'
                   }
                   aria-current={isActive ? 'page' : undefined}
                 >
@@ -147,21 +152,19 @@ export function AccountFrame({ children }: { children: ReactNode }) {
           </nav>
           <main className="min-w-0 flex-1">
             {user.emailVerified ? null : (
-              <Alert variant="warning" className="mb-4">
-                <AlertDescription>
-                  Votre adresse email n’est pas encore vérifiée.{' '}
-                  <button
-                    type="button"
-                    className="underline underline-offset-4"
-                    onClick={() => void handleResend()}
-                  >
-                    Renvoyer l’email de vérification
-                  </button>
-                  {resendMessage ? ` ${resendMessage}` : null}
-                </AlertDescription>
-              </Alert>
+              <StatusAlert status="warning">
+                Votre adresse email n’est pas encore vérifiée.{' '}
+                <button
+                  type="button"
+                  className="underline underline-offset-4"
+                  onClick={() => void handleResend()}
+                >
+                  Renvoyer l’email de vérification
+                </button>
+                {resendMessage ? ` ${resendMessage}` : null}
+              </StatusAlert>
             )}
-            {children}
+            <div className={user.emailVerified ? undefined : 'mt-4'}>{children}</div>
           </main>
         </div>
       </div>

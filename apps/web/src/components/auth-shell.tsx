@@ -1,4 +1,4 @@
-import { Card, CardContent, CardDescription, CardHeader } from '@authbase/ui';
+import { Card } from '@heroui/react';
 import type { ReactNode } from 'react';
 
 interface AuthShellProps {
@@ -10,18 +10,23 @@ interface AuthShellProps {
 
 export function AuthShell({ title, description, banner, children }: AuthShellProps) {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
-      <div className="mb-6 text-center">
-        <p className="text-sm font-medium tracking-wide text-muted-foreground">AuthBase</p>
+    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,_var(--accent)_0%,_transparent_42%)] opacity-15"
+      />
+      <div className="relative mb-8 text-center">
+        <p className="text-xs font-semibold tracking-[0.22em] text-muted uppercase">AuthBase</p>
+        <p className="mt-1 text-sm text-muted">Identité unique pour vos applications</p>
       </div>
-      <div className="flex w-full max-w-md flex-col gap-4">
+      <div className="relative flex w-full max-w-md flex-col gap-4">
         {banner}
-        <Card>
-          <CardHeader>
-            <h1 className="leading-none font-semibold">{title}</h1>
-            {description ? <CardDescription>{description}</CardDescription> : null}
-          </CardHeader>
-          <CardContent>{children}</CardContent>
+        <Card className="w-full">
+          <Card.Header>
+            <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+            {description ? <Card.Description>{description}</Card.Description> : null}
+          </Card.Header>
+          <Card.Content>{children}</Card.Content>
         </Card>
       </div>
     </main>

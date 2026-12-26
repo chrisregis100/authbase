@@ -1,18 +1,13 @@
 'use client';
 
 import { ListAuthorizedAppsResponseSchema, type AuthorizedApp } from '@authbase/contracts';
-import {
-  Badge,
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  ErrorBanner,
-  List,
-  ListItem,
-  Spinner,
-} from '@authbase/ui';
+import { Avatar, Button, Card, Chip } from '@heroui/react';
 import { useEffect, useState } from 'react';
 
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { EmptyPanel } from '@/components/empty-panel';
+import { LoadingState } from '@/components/loading-state';
+import { ErrorBanner } from '@/components/status-alert';
 import { apiDelete, apiGet } from '@/lib/api-client';
 import { clientInitials } from '@/lib/client-initials';
 import { scopeLabel } from '@/lib/consent-scopes';
@@ -77,7 +72,7 @@ export function AppsPanel() {
   };
 
   if (isLoading) {
-    return <Spinner label="Chargement des applications" />;
+    return <LoadingState label="Chargement des applications" />;
   }
 
   return (
@@ -85,60 +80,54 @@ export function AppsPanel() {
       <h2 className="text-lg font-semibold">Applications autorisées</h2>
       {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
       {apps.length === 0 ? (
-        <EmptyState
+        <EmptyPanel
           title="Aucune application autorisée"
           description="Les applications que vous autorisez apparaîtront ici."
         />
       ) : (
-        <List>
+        <ul className="flex flex-col gap-3">
           {apps.map((app) => (
-            <ListItem key={app.clientId}>
-              <div className="flex min-w-0 items-start gap-3">
-                {app.logoUrl ? (
-                  <img
-                    src={app.logoUrl}
-                    alt=""
-                    width={40}
-                    height={40}
-                    className="size-10 rounded-md object-contain"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="flex size-10 items-center justify-center rounded-md bg-secondary text-sm font-semibold"
+            <li key={app.clientId}>
+              <Card>
+                <Card.Content className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <Avatar>
+                      {app.logoUrl ? <Avatar.Image src={app.logoUrl} alt="" /> : null}
+                      <Avatar.Fallback>{clientInitials(app.name)}</Avatar.Fallback>
+                    </Avatar>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-medium">{app.name}</p>
+                        {app.isFirstParty ? (
+                          <Chip size="sm" variant="soft" color="accent">
+                            Officielle
+                          </Chip>
+                        ) : null}
+                      </div>
+                      <p className="text-sm text-muted">Autorisée le {formatDate(app.grantedAt)}</p>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {app.scopes.map((scope) => (
+                          <Chip key={scope} size="sm" variant="secondary">
+                            {scopeLabel(scope)}
+                          </Chip>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onPress={() => {
+                      setPending(app);
+                    }}
                   >
-                    {clientInitials(app.name)}
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-medium">{app.name}</p>
-                    {app.isFirstParty ? <Badge variant="secondary">Officielle</Badge> : null}
-                  </div>
-                  <p className="text-sm text-muted-foreground">
-                    Autorisée le {formatDate(app.grantedAt)}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {app.scopes.map((scope) => (
-                      <Badge key={scope} variant="outline">
-                        {scopeLabel(scope)}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setPending(app);
-                }}
-              >
-                Révoquer l’accès
-              </Button>
-            </ListItem>
+                    Révoquer l’accès
+                  </Button>
+                </Card.Content>
+              </Card>
+            </li>
           ))}
-        </List>
+        </ul>
       )}
       <ConfirmDialog
         open={pending !== undefined}
@@ -150,7 +139,7 @@ export function AppsPanel() {
         title="Révoquer l’accès"
         description="L’application ne pourra plus renouveler ses jetons. Les jetons d’accès déjà émis restent valides jusqu’à leur expiration courte."
         confirmLabel="Révoquer"
-        confirmVariant="destructive"
+        confirmVariant="danger"
         isConfirming={isRevoking}
         onConfirm={() => void handleRevoke()}
       />

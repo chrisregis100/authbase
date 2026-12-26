@@ -5,25 +5,15 @@ import {
   type ClientStatus,
   type OAuthClient,
 } from '@authbase/contracts';
-import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorBanner,
-  FormField,
-  Input,
-  Spinner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@authbase/ui';
-import Link from 'next/link';
+import { Button, Chip, Table } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { NativeSelect } from '@/components/native-select';
+import { ButtonLink } from '@/components/button-link';
+import { EmptyPanel } from '@/components/empty-panel';
+import { FormField } from '@/components/form-field';
+import { LoadingState } from '@/components/loading-state';
+import { NativeField, NativeSelect } from '@/components/native-select';
+import { ErrorBanner } from '@/components/status-alert';
 import { apiGet } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 import { withQuery } from '@/lib/query';
@@ -116,21 +106,11 @@ export function ClientsTable() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Clients OAuth</h2>
-        <Button asChild>
-          <Link href="/admin/clients/new">Nouveau client</Link>
-        </Button>
+        <ButtonLink href="/admin/clients/new">Nouveau client</ButtonLink>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <FormField id="client-search" label="Recherche">
-          <Input
-            id="client-search"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-            }}
-          />
-        </FormField>
-        <FormField id="client-status" label="Statut">
+        <FormField id="client-search" label="Recherche" value={search} onChange={setSearch} />
+        <NativeField id="client-status" label="Statut">
           <NativeSelect
             id="client-status"
             value={status}
@@ -143,58 +123,77 @@ export function ClientsTable() {
             <option value="active">Actif</option>
             <option value="disabled">Désactivé</option>
           </NativeSelect>
-        </FormField>
+        </NativeField>
       </div>
       {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
       {isLoading ? (
-        <Spinner label="Chargement des clients" />
+        <LoadingState label="Chargement des clients" />
       ) : items.length === 0 ? (
-        <EmptyState title="Aucun client" description="Créez un client OAuth pour commencer." />
+        <EmptyPanel title="Aucun client" description="Créez un client OAuth pour commencer." />
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Nom</TableHead>
-              <TableHead>Identifiant</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Statut</TableHead>
-              <TableHead>Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((client) => (
-              <TableRow key={client.id}>
-                <TableCell>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span>{client.name}</span>
-                    {client.isFirstParty ? <Badge variant="secondary">First-party</Badge> : null}
-                  </div>
-                </TableCell>
-                <TableCell className="font-mono text-xs">{client.clientId}</TableCell>
-                <TableCell>
-                  <Badge variant="outline">{client.clientType}</Badge>
-                </TableCell>
-                <TableCell>
-                  <Badge variant={client.status === 'active' ? 'success' : 'warning'}>
-                    {client.status === 'active' ? 'Actif' : 'Désactivé'}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  <Button asChild variant="outline" size="sm">
-                    <Link href={`/admin/clients/${client.id}`}>Modifier</Link>
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <>
+          <p className="text-xs text-muted md:hidden">Faites défiler le tableau horizontalement.</p>
+          <Table>
+            <Table.ScrollContainer>
+              <Table.Content aria-label="Clients OAuth">
+                <Table.Header>
+                  <Table.Column isRowHeader>Nom</Table.Column>
+                  <Table.Column>Identifiant</Table.Column>
+                  <Table.Column>Type</Table.Column>
+                  <Table.Column>Statut</Table.Column>
+                  <Table.Column>Actions</Table.Column>
+                </Table.Header>
+                <Table.Body>
+                  {items.map((client) => (
+                    <Table.Row key={client.id} id={client.id}>
+                      <Table.Cell>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{client.name}</span>
+                          {client.isFirstParty ? (
+                            <Chip size="sm" variant="soft">
+                              First-party
+                            </Chip>
+                          ) : null}
+                        </div>
+                      </Table.Cell>
+                      <Table.Cell className="font-mono text-xs">{client.clientId}</Table.Cell>
+                      <Table.Cell>
+                        <Chip size="sm" variant="secondary">
+                          {client.clientType}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip
+                          size="sm"
+                          variant="soft"
+                          color={client.status === 'active' ? 'success' : 'warning'}
+                        >
+                          {client.status === 'active' ? 'Actif' : 'Désactivé'}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <ButtonLink
+                          href={`/admin/clients/${client.id}`}
+                          variant="outline"
+                          size="sm"
+                        >
+                          Modifier
+                        </ButtonLink>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Content>
+            </Table.ScrollContainer>
+          </Table>
+        </>
       )}
       {hasMore && !isLoading ? (
         <Button
           type="button"
           variant="outline"
-          disabled={isLoadingMore}
-          onClick={() => {
+          isDisabled={isLoadingMore}
+          onPress={() => {
             void handleLoadMore();
           }}
         >

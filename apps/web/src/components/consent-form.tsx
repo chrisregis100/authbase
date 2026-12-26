@@ -9,12 +9,14 @@ import {
   InteractionUidSchema,
   type GetInteractionResponse,
 } from '@authbase/contracts';
-import { Alert, AlertDescription, Badge, Button, ErrorBanner, Spinner } from '@authbase/ui';
+import { Button, Chip } from '@heroui/react';
 import { useEffect, useState } from 'react';
 
 import { AuthShell } from '@/components/auth-shell';
 import { ClientBanner } from '@/components/client-banner';
 import { InterruptedLogin } from '@/components/interrupted-login';
+import { LoadingState } from '@/components/loading-state';
+import { ErrorBanner, StatusAlert } from '@/components/status-alert';
 import { apiGet, apiPost, refreshCsrfToken } from '@/lib/api-client';
 import { approvedConsentScopes, scopeDescription, scopeLabel } from '@/lib/consent-scopes';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
@@ -196,7 +198,7 @@ export function ConsentForm({ interactionUid }: ConsentFormProps) {
   if (screen === 'loading') {
     return (
       <AuthShell title="Autorisation">
-        <Spinner label="Chargement de la demande" />
+        <LoadingState label="Chargement de la demande" />
       </AuthShell>
     );
   }
@@ -235,7 +237,7 @@ export function ConsentForm({ interactionUid }: ConsentFormProps) {
     >
       <div className="flex flex-col gap-4">
         {interaction.user ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border px-3 py-2">
             <p className="text-sm">
               Connecté en tant que <span className="font-medium">{interaction.user.email}</span>
             </p>
@@ -243,17 +245,19 @@ export function ConsentForm({ interactionUid }: ConsentFormProps) {
               type="button"
               variant="outline"
               size="sm"
-              disabled={isSubmitting}
-              onClick={() => void handleSwitchAccount()}
+              isDisabled={isSubmitting}
+              onPress={() => void handleSwitchAccount()}
             >
               Changer de compte
             </Button>
           </div>
         ) : null}
         {interaction.client.isFirstParty ? (
-          <p className="text-sm text-muted-foreground">
-            <Badge variant="secondary">Officielle</Badge> Cette application appartient à
-            l’écosystème AuthBase.
+          <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <Chip size="sm" variant="soft" color="accent">
+              Officielle
+            </Chip>
+            Cette application appartient à l’écosystème AuthBase.
           </p>
         ) : null}
         {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
@@ -269,27 +273,26 @@ export function ConsentForm({ interactionUid }: ConsentFormProps) {
           <Button
             type="button"
             variant="outline"
-            className="sm:flex-1"
-            disabled={isSubmitting}
-            onClick={() => void handleAbort()}
+            className="w-full sm:flex-1"
+            isDisabled={isSubmitting}
+            onPress={() => void handleAbort()}
           >
             Refuser
           </Button>
           <Button
             type="button"
-            className="sm:flex-1"
-            disabled={isSubmitting}
-            onClick={() => void handleAuthorize()}
+            className="w-full sm:flex-1"
+            isDisabled={isSubmitting}
+            isPending={isSubmitting}
+            onPress={() => void handleAuthorize()}
           >
             {isSubmitting ? 'Autorisation…' : 'Autoriser'}
           </Button>
         </div>
-        <Alert>
-          <AlertDescription>
-            Autoriser accorde toutes les permissions demandées. Vous pourrez révoquer cet accès
-            depuis votre compte.
-          </AlertDescription>
-        </Alert>
+        <StatusAlert>
+          Autoriser accorde toutes les permissions demandées. Vous pourrez révoquer cet accès depuis
+          votre compte.
+        </StatusAlert>
       </div>
     </AuthShell>
   );
@@ -307,9 +310,9 @@ function ScopeGroup({
       <h2 className="text-sm font-semibold">{title}</h2>
       <ul className="flex flex-col gap-2">
         {scopes.map((scope) => (
-          <li key={scope.name} className="rounded-lg border border-border px-3 py-2">
+          <li key={scope.name} className="rounded-2xl border border-border px-3 py-2">
             <p className="text-sm font-medium">{scopeLabel(scope.name) || scope.label}</p>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted">
               {scopeDescription(scope.name) || scope.description}
             </p>
           </li>

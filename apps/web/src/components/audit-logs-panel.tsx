@@ -7,23 +7,14 @@ import {
   type AuditLogEntry,
   type AuditOutcome,
 } from '@authbase/contracts';
-import {
-  Button,
-  EmptyState,
-  ErrorBanner,
-  FormField,
-  Input,
-  Spinner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@authbase/ui';
+import { Button, Card, Table } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 
-import { NativeSelect } from '@/components/native-select';
+import { EmptyPanel } from '@/components/empty-panel';
+import { FormField } from '@/components/form-field';
+import { LoadingState } from '@/components/loading-state';
+import { NativeField, NativeSelect } from '@/components/native-select';
+import { ErrorBanner } from '@/components/status-alert';
 import { apiGet } from '@/lib/api-client';
 import { apiErrorMessage, requestIdOf } from '@/lib/form-errors';
 import { withQuery } from '@/lib/query';
@@ -133,7 +124,7 @@ export function AuditLogsPanel() {
     <div className="flex flex-col gap-4">
       <h2 className="text-lg font-semibold">Journal d’audit</h2>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <FormField id="audit-event" label="Type d’événement">
+        <NativeField id="audit-event" label="Type d’événement">
           <NativeSelect
             id="audit-event"
             value={eventType}
@@ -148,8 +139,8 @@ export function AuditLogsPanel() {
               </option>
             ))}
           </NativeSelect>
-        </FormField>
-        <FormField id="audit-outcome" label="Résultat">
+        </NativeField>
+        <NativeField id="audit-outcome" label="Résultat">
           <NativeSelect
             id="audit-outcome"
             value={outcome}
@@ -165,86 +156,77 @@ export function AuditLogsPanel() {
               </option>
             ))}
           </NativeSelect>
-        </FormField>
-        <FormField id="audit-client" label="Client ID">
-          <Input
-            id="audit-client"
-            value={clientId}
-            onChange={(event) => {
-              setClientId(event.target.value);
-            }}
-          />
-        </FormField>
-        <FormField id="audit-from" label="Depuis">
-          <Input
-            id="audit-from"
-            type="datetime-local"
-            value={from}
-            onChange={(event) => {
-              setFrom(event.target.value);
-            }}
-          />
-        </FormField>
-        <FormField id="audit-to" label="Jusqu’à">
-          <Input
-            id="audit-to"
-            type="datetime-local"
-            value={to}
-            onChange={(event) => {
-              setTo(event.target.value);
-            }}
-          />
-        </FormField>
+        </NativeField>
+        <FormField id="audit-client" label="Client ID" value={clientId} onChange={setClientId} />
+        <FormField
+          id="audit-from"
+          label="Depuis"
+          type="datetime-local"
+          value={from}
+          onChange={setFrom}
+        />
+        <FormField
+          id="audit-to"
+          label="Jusqu’à"
+          type="datetime-local"
+          value={to}
+          onChange={setTo}
+        />
       </div>
       {formError ? <ErrorBanner requestId={requestId}>{formError}</ErrorBanner> : null}
       {isLoading ? (
-        <Spinner label="Chargement du journal" />
+        <LoadingState label="Chargement du journal" />
       ) : items.length === 0 ? (
-        <EmptyState
+        <EmptyPanel
           title="Aucun événement"
           description="Aucun journal ne correspond aux filtres."
         />
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Date</TableHead>
-              <TableHead>Événement</TableHead>
-              <TableHead>Résultat</TableHead>
-              <TableHead>Client</TableHead>
-              <TableHead>Détail</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((entry) => (
-              <TableRow key={entry.id}>
-                <TableCell>{formatDate(entry.createdAt)}</TableCell>
-                <TableCell className="font-mono text-xs">{entry.eventType}</TableCell>
-                <TableCell>{entry.outcome}</TableCell>
-                <TableCell className="font-mono text-xs">{entry.clientId ?? '—'}</TableCell>
-                <TableCell>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSelected(entry);
-                    }}
-                  >
-                    Voir
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <>
+          <p className="text-xs text-muted md:hidden">Faites défiler le tableau horizontalement.</p>
+          <Table>
+            <Table.ScrollContainer>
+              <Table.Content aria-label="Journal d’audit">
+                <Table.Header>
+                  <Table.Column isRowHeader>Date</Table.Column>
+                  <Table.Column>Événement</Table.Column>
+                  <Table.Column>Résultat</Table.Column>
+                  <Table.Column>Client</Table.Column>
+                  <Table.Column>Détail</Table.Column>
+                </Table.Header>
+                <Table.Body>
+                  {items.map((entry) => (
+                    <Table.Row key={entry.id} id={entry.id}>
+                      <Table.Cell>{formatDate(entry.createdAt)}</Table.Cell>
+                      <Table.Cell className="font-mono text-xs">{entry.eventType}</Table.Cell>
+                      <Table.Cell>{entry.outcome}</Table.Cell>
+                      <Table.Cell className="font-mono text-xs">{entry.clientId ?? '—'}</Table.Cell>
+                      <Table.Cell>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onPress={() => {
+                            setSelected(entry);
+                          }}
+                        >
+                          Voir
+                        </Button>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Content>
+            </Table.ScrollContainer>
+          </Table>
+        </>
       )}
       {hasMore && !isLoading ? (
         <Button
           type="button"
           variant="outline"
-          disabled={isLoadingMore}
-          onClick={() => {
+          isDisabled={isLoadingMore}
+          onPress={() => {
             void handleLoadMore();
           }}
         >
@@ -252,25 +234,29 @@ export function AuditLogsPanel() {
         </Button>
       ) : null}
       {selected ? (
-        <aside ref={detailRef} className="rounded-lg border border-border p-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h3 className="font-semibold">Détail de l’événement</h3>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setSelected(undefined);
-              }}
-            >
-              Fermer
-            </Button>
-          </div>
-          <p className="text-sm text-muted-foreground">requestId : {selected.requestId}</p>
-          <pre className="mt-3 overflow-x-auto rounded-md bg-muted p-3 text-xs">
-            {JSON.stringify(selected.metadata, null, 2)}
-          </pre>
-        </aside>
+        <Card>
+          <aside ref={detailRef}>
+            <Card.Header className="flex flex-row items-center justify-between gap-2">
+              <h3 className="font-semibold">Détail de l’événement</h3>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onPress={() => {
+                  setSelected(undefined);
+                }}
+              >
+                Fermer
+              </Button>
+            </Card.Header>
+            <Card.Content>
+              <p className="text-sm text-muted">requestId : {selected.requestId}</p>
+              <pre className="mt-3 overflow-x-auto rounded-xl bg-default p-3 text-xs">
+                {JSON.stringify(selected.metadata, null, 2)}
+              </pre>
+            </Card.Content>
+          </aside>
+        </Card>
       ) : null}
     </div>
   );
