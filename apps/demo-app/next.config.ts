@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
-  transpilePackages: ['@authbase/sdk'],
+  transpilePackages: ['@authbase/sdk', '@heroui/react', '@heroui/styles'],
   typedRoutes: false,
   headers() {
     return Promise.resolve([
