@@ -1,20 +1,15 @@
 import { cookies } from 'next/headers';
-import Link from 'next/link';
 
 import { getServerSession } from '@authbase/sdk/next';
+import { Card, Chip, Typography } from '@heroui/react';
 
+import { ActionLink } from '@/components/action-link';
+import { OidcAlert } from '@/components/oidc-alert';
 import { loadEnv } from '@/config/env';
+import { instanceFromEnv } from '@/lib/instance';
+import { oidcErrorMessage } from '@/lib/oidc-errors';
 
 export const dynamic = 'force-dynamic';
-
-const ERROR_MESSAGES: Record<string, string> = {
-  login_required: 'SSO silencieux impossible : aucune session AuthBase active (login_required).',
-  consent_required: 'Un consentement explicite est requis pour cette application.',
-  access_denied: 'La demande de connexion a été refusée.',
-  invalid_grant: 'Le rafraîchissement des jetons a échoué. Reconnectez-vous.',
-  callback_failed: 'Le retour AuthBase n’a pas pu être validé.',
-  cross_site_refresh: 'Le rafraîchissement des jetons a été refusé.',
-};
 
 export default async function HomePage({
   searchParams,
@@ -22,65 +17,81 @@ export default async function HomePage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const env = loadEnv();
+  const instance = instanceFromEnv(env);
   const params = await searchParams;
   const session = await getServerSession({
     sessionSecret: env.sessionSecret,
     cookiePrefix: env.cookiePrefix,
     cookies: await cookies(),
   });
-  const error = params.error;
-  const errorMessage =
-    error === undefined ? undefined : (ERROR_MESSAGES[error] ?? `Erreur OIDC : ${error}`);
-  const buttonClass =
-    env.themeColor === 'emerald'
-      ? 'bg-emerald-600 hover:bg-emerald-700'
-      : 'bg-blue-600 hover:bg-blue-700';
+  const errorMessage = oidcErrorMessage(params.error);
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h1 className="text-2xl font-semibold">{env.appName}</h1>
-      <p className="mt-2 text-sm text-slate-600">
-        Client OIDC <code>{env.clientId}</code> — jetons uniquement en cookie HttpOnly, jamais en
-        localStorage.
-      </p>
-      {errorMessage !== undefined ? (
-        <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {errorMessage}
-        </p>
-      ) : null}
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-        {session === null ? (
-          <>
-            <a
-              className={`inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-white ${buttonClass}`}
-              href="/api/auth/login?returnTo=/dashboard"
-            >
-              Se connecter avec AuthBase
-            </a>
-            <a
-              className="inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
-              href="/api/auth/login?prompt=none&returnTo=/dashboard"
-            >
-              Tester le SSO silencieux (prompt=none)
-            </a>
-          </>
-        ) : (
-          <>
-            <Link
-              className={`inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-white ${buttonClass}`}
-              href="/dashboard"
-            >
-              Ouvrir le dashboard
-            </Link>
-            <a
-              className="inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
-              href="/api/auth/logout"
-            >
-              Se déconnecter
-            </a>
-          </>
-        )}
-      </div>
-    </section>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.8fr)]">
+      <Card className="w-full">
+        <Card.Header className="gap-3">
+          <Chip size="sm" variant="soft">
+            Authorization Code + PKCE
+          </Chip>
+          <Typography type="h1">{env.appName}</Typography>
+          <Card.Description>
+            Client OIDC <code>{env.clientId}</code> — jetons uniquement en cookie HttpOnly, jamais
+            en localStorage.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content className="gap-4">
+          {errorMessage !== undefined ? (
+            <OidcAlert message={errorMessage} status="danger" title="Connexion interrompue" />
+          ) : null}
+          <Typography color="muted" type="body-sm">
+            {instance.consentHint}
+          </Typography>
+        </Card.Content>
+        <Card.Footer className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {session === null ? (
+            <>
+              <ActionLink href="/api/auth/login?returnTo=/dashboard">
+                Se connecter avec AuthBase
+              </ActionLink>
+              <ActionLink href="/api/auth/login?prompt=none&returnTo=/dashboard" variant="outline">
+                Tester le SSO silencieux (prompt=none)
+              </ActionLink>
+            </>
+          ) : (
+            <>
+              <ActionLink href="/dashboard">Ouvrir le dashboard</ActionLink>
+              <ActionLink href="/api/auth/logout" variant="outline">
+                Se déconnecter
+              </ActionLink>
+            </>
+          )}
+        </Card.Footer>
+      </Card>
+
+      <Card className="h-fit">
+        <Card.Header>
+          <Typography className="text-lg font-semibold" type="h2">
+            Session RP
+          </Typography>
+          <Card.Description>État local de cette instance, hors IdP.</Card.Description>
+        </Card.Header>
+        <Card.Content className="gap-3">
+          <dl className="grid gap-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted">Statut</dt>
+              <dd>{session === null ? 'Non connecté' : 'Connecté'}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted">Cookie</dt>
+              <dd className="font-mono text-xs">{env.cookiePrefix}*</dd>
+            </div>
+            <div className="grid gap-1">
+              <dt className="text-muted">Issuer</dt>
+              <dd className="break-all font-mono text-xs">{env.issuer}</dd>
+            </div>
+          </dl>
+        </Card.Content>
+      </Card>
+    </div>
   );
 }

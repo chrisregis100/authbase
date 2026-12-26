@@ -2,7 +2,10 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { getServerSession } from '@authbase/sdk/next';
+import { Avatar, Button, Card, Chip, Separator, Typography } from '@heroui/react';
 
+import { ActionLink } from '@/components/action-link';
+import { OidcAlert } from '@/components/oidc-alert';
 import { loadEnv } from '@/config/env';
 import { getAuthRuntime } from '@/lib/auth';
 
@@ -46,63 +49,101 @@ export default async function DashboardPage({
   } catch {
     // Keep ID-token claims when userinfo is unavailable (expired access token).
   }
-  const buttonClass =
-    env.themeColor === 'emerald'
-      ? 'bg-emerald-600 hover:bg-emerald-700'
-      : 'bg-blue-600 hover:bg-blue-700';
+
+  const displayName = userInfo.name ?? session.user.name ?? 'Utilisateur';
+  const email = userInfo.email ?? session.user.email ?? '—';
+  const emailVerified = userInfo.emailVerified ?? session.user.emailVerified ?? false;
+  const initials = initialsFromName(displayName);
 
   const rows: Array<[string, string]> = [
     ['sub', session.user.sub],
     ['name', userInfo.name ?? session.user.name ?? '—'],
-    ['email', userInfo.email ?? session.user.email ?? '—'],
-    ['emailVerified', String(userInfo.emailVerified ?? session.user.emailVerified ?? false)],
+    ['email', email],
+    ['emailVerified', String(emailVerified)],
     ['sid', session.user.sid],
     ['amr', (session.user.amr ?? []).join(', ') || '—'],
     ['exp', String(accessExp)],
   ];
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h1 className="text-2xl font-semibold">Dashboard</h1>
-      <p className="mt-2 text-sm text-slate-600">
-        Claims vérifiés côté serveur via <code>@authbase/sdk</code>.
-      </p>
-      {params.error === 'refresh_unavailable' ? (
-        <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Le rafraîchissement des jetons est temporairement indisponible. La session locale est
-          conservée.
-        </p>
-      ) : null}
-      <dl className="mt-6 divide-y divide-slate-100">
-        {rows.map(([label, value]) => (
-          <div key={label} className="grid grid-cols-3 gap-3 py-2 text-sm">
-            <dt className="font-medium text-slate-500">{label}</dt>
-            <dd className="col-span-2 break-all font-mono text-slate-900">{value}</dd>
+    <div className="grid gap-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex items-center gap-3">
+          <Avatar color="accent" variant="soft">
+            <Avatar.Fallback>{initials}</Avatar.Fallback>
+          </Avatar>
+          <div>
+            <Typography className="text-2xl font-semibold" type="h1">
+              Dashboard
+            </Typography>
+            <Typography color="muted" type="body-sm">
+              Claims vérifiés côté serveur via <code>@authbase/sdk</code>.
+            </Typography>
           </div>
-        ))}
-      </dl>
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-        <form action="/api/auth/refresh" method="post">
-          <button
-            className={`inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium text-white ${buttonClass}`}
-            type="submit"
-          >
-            Rafraîchir les jetons
-          </button>
-        </form>
-        <a
-          className="inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
-          href={`${env.issuer}/account`}
-        >
-          Portail /account
-        </a>
-        <a
-          className="inline-flex items-center justify-center rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
-          href="/api/auth/logout"
-        >
-          Se déconnecter
-        </a>
+        </div>
+        <Chip color={emailVerified ? 'success' : 'warning'} size="sm" variant="soft">
+          {emailVerified ? 'E-mail vérifié' : 'E-mail non vérifié'}
+        </Chip>
       </div>
-    </section>
+
+      {params.error === 'refresh_unavailable' ? (
+        <OidcAlert
+          message="Le rafraîchissement des jetons est temporairement indisponible. La session locale est conservée."
+          title="Rafraîchissement indisponible"
+        />
+      ) : null}
+
+      <Card>
+        <Card.Header>
+          <Typography className="text-lg font-semibold" type="h2">
+            Claims de session
+          </Typography>
+          <Card.Description>
+            Valeurs lues depuis l’ID token et UserInfo. Les jetons restent dans des cookies
+            HttpOnly.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content>
+          <dl className="divide-y divide-border">
+            {rows.map(([label, value]) => (
+              <div
+                key={label}
+                className="grid grid-cols-1 gap-1 py-3 text-sm sm:grid-cols-[8.5rem_minmax(0,1fr)] sm:gap-3"
+              >
+                <dt className="font-medium text-muted">{label}</dt>
+                <dd className="break-all font-mono text-foreground">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card.Content>
+        <Separator />
+        <Card.Footer className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          <form action="/api/auth/refresh" className="w-full sm:w-auto" method="post">
+            <Button className="w-full sm:w-auto" type="submit">
+              Rafraîchir les jetons
+            </Button>
+          </form>
+          <ActionLink href={`${env.issuer}/account`} variant="outline">
+            Portail /account
+          </ActionLink>
+          <ActionLink href="/api/auth/logout" variant="outline">
+            Se déconnecter
+          </ActionLink>
+        </Card.Footer>
+      </Card>
+    </div>
   );
+}
+
+function initialsFromName(name: string): string {
+  const parts = name
+    .split(/\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  if (parts.length === 0) {
+    return 'U';
+  }
+  const first = parts[0]?.[0] ?? 'U';
+  const second = parts.length > 1 ? (parts[parts.length - 1]?.[0] ?? '') : (parts[0]?.[1] ?? '');
+  return `${first}${second}`.toUpperCase();
 }
